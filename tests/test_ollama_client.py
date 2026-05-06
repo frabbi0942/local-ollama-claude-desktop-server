@@ -119,3 +119,32 @@ async def test_read_timeout_raises_friendly_error():
         client = OllamaClient(BASE)
         with pytest.raises(OllamaUnreachable):
             await client.list_models()
+
+
+@pytest.mark.asyncio
+async def test_model_supports_returns_true_when_capability_present():
+    with respx.mock(base_url=BASE) as mock:
+        mock.post("/api/show").respond(
+            200, json={"capabilities": ["completion", "tools", "vision"]})
+        client = OllamaClient(BASE)
+        assert await client.model_supports("qwen3-vl:32b", "vision") is True
+
+
+@pytest.mark.asyncio
+async def test_model_supports_returns_false_when_capability_absent():
+    with respx.mock(base_url=BASE) as mock:
+        mock.post("/api/show").respond(
+            200, json={"capabilities": ["completion"]})
+        client = OllamaClient(BASE)
+        assert await client.model_supports("qwen3:32b", "vision") is False
+
+
+@pytest.mark.asyncio
+async def test_model_supports_falls_back_to_family_heuristic_for_old_ollama():
+    """Older Ollama may not return 'capabilities'. Use family-name heuristic."""
+    with respx.mock(base_url=BASE) as mock:
+        mock.post("/api/show").respond(200, json={"details": {}})
+        client = OllamaClient(BASE)
+        assert await client.model_supports("gemma3:12b", "vision") is True
+        # Note: cache means second call doesn't re-hit /api/show
+        assert await client.model_supports("gemma3:12b", "tools") is False

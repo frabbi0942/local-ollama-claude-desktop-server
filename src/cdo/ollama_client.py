@@ -53,6 +53,35 @@ class OllamaClient:
         self._show_cache[tag] = data
         return data
 
+    _VISION_FAMILIES = {
+        "gemma3", "llava", "llama3.2-vision",
+        "qwen2.5-vl", "qwen3-vl", "minicpm-v",
+        "moondream", "granite3.2-vision",
+    }
+    _TOOL_FAMILIES = {
+        "qwen2.5", "qwen3", "qwen3-vl", "llama3.1", "llama3.2",
+        "mistral-nemo", "command-r-plus", "command-r",
+        "hermes3", "gpt-oss",
+    }
+
+    async def model_supports(self, tag: str, capability: str) -> bool:
+        """Check if a model supports a capability (e.g., "vision", "tools").
+
+        Prefers Ollama's `capabilities` field (Ollama 0.4+); falls back to a
+        family-name heuristic for older Ollama or models with stale metadata.
+        """
+        info = await self.show_model(tag)
+        caps = info.get("capabilities") or []
+        if caps:
+            return capability in caps
+        # Family heuristic — split on first ":" to get the model family.
+        family = tag.split(":", 1)[0].lower()
+        if capability == "vision":
+            return family in self._VISION_FAMILIES
+        if capability == "tools":
+            return family in self._TOOL_FAMILIES
+        return False
+
     async def stream_chat(
         self, req: OllamaChatRequest
     ) -> AsyncIterator[OllamaChatChunk]:
