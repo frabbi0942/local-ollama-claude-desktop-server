@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from cdo.config import Config, load_config
 from cdo.errors import CDOError, to_anthropic_error_response
 from cdo.ollama_client import OllamaClient
-from cdo.routes import health
+from cdo.routes import health, models as models_route
 
 
 def create_app(cfg: Config | None = None) -> FastAPI:
@@ -21,6 +21,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     # Routes.
     app.include_router(health.router)
+    app.include_router(models_route.router)
 
     # Global exception handler — every CDOError becomes Anthropic-format JSON.
     @app.exception_handler(CDOError)
