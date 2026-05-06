@@ -1,0 +1,37 @@
+"""FastAPI app factory."""
+
+from __future__ import annotations
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from cdo.config import Config, load_config
+from cdo.errors import CDOError, to_anthropic_error_response
+from cdo.ollama_client import OllamaClient
+from cdo.routes import health
+
+
+def create_app(cfg: Config | None = None) -> FastAPI:
+    cfg = cfg or load_config()
+    app = FastAPI(title="cdo", version="0.1.0a0")
+
+    # Shared resources.
+    app.state.cfg = cfg
+    app.state.ollama = OllamaClient(cfg.ollama.base_url, timeout=cfg.ollama.request_timeout)
+
+    # Routes.
+    app.include_router(health.router)
+
+    # Global exception handler — every CDOError becomes Anthropic-format JSON.
+    @app.exception_handler(CDOError)
+    async def _cdo_error_handler(_req: Request, exc: CDOError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.http_status,
+            content=to_anthropic_error_response(exc),
+        )
+
+    return app
+
+
+# Default app for `uvicorn cdo.server:app`
+app = create_app()
