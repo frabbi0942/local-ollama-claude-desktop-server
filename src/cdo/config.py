@@ -43,6 +43,21 @@ class MediaConfig(BaseModel):
     max_image_bytes: int = 20 * 1024 * 1024
 
 
+class FamiliesConfig(BaseModel):
+    """User-configurable model family lists for capability detection.
+
+    Used by `OllamaClient.model_supports` as a fallback when Ollama's
+    `/api/show` doesn't return a `capabilities` field (older Ollama, or
+    models with stale metadata).
+
+    The lists below extend the built-in defaults shipped with cdo.
+    See `cdo.ollama_client.BUILTIN_VISION_FAMILIES` and
+    `BUILTIN_TOOL_FAMILIES` for the baked-in lists.
+    """
+    vision: list[str] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -51,6 +66,7 @@ class Config(BaseModel):
     sanitizer: SanitizerConfig = Field(default_factory=SanitizerConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
     media: MediaConfig = Field(default_factory=MediaConfig)
+    families: FamiliesConfig = Field(default_factory=FamiliesConfig)
     aliases: dict[str, str] = Field(default_factory=dict)
     default_model: str | None = None
 

@@ -148,3 +148,37 @@ async def test_model_supports_falls_back_to_family_heuristic_for_old_ollama():
         assert await client.model_supports("gemma3:12b", "vision") is True
         # Note: cache means second call doesn't re-hit /api/show
         assert await client.model_supports("gemma3:12b", "tools") is False
+
+
+@pytest.mark.asyncio
+async def test_model_supports_uses_user_supplied_vision_family():
+    """A model whose family is in the user's extra_vision_families should be
+    detected as vision-capable on the heuristic path."""
+    with respx.mock(base_url=BASE) as mock:
+        mock.post("/api/show").respond(200, json={"details": {}})
+        client = OllamaClient(
+            BASE,
+            extra_vision_families=["bakllava", "internvl"],
+        )
+        assert await client.model_supports("bakllava:7b", "vision") is True
+
+
+@pytest.mark.asyncio
+async def test_model_supports_uses_user_supplied_tool_family():
+    with respx.mock(base_url=BASE) as mock:
+        mock.post("/api/show").respond(200, json={"details": {}})
+        client = OllamaClient(
+            BASE,
+            extra_tool_families=["mistral-small"],
+        )
+        assert await client.model_supports("mistral-small:24b", "tools") is True
+
+
+@pytest.mark.asyncio
+async def test_model_supports_extra_families_normalized_to_lowercase():
+    """User config may have casing inconsistencies — the lookup must be
+    case-insensitive on the user-supplied extras (matching how built-ins work)."""
+    with respx.mock(base_url=BASE) as mock:
+        mock.post("/api/show").respond(200, json={"details": {}})
+        client = OllamaClient(BASE, extra_vision_families=["BAKLLAVA"])
+        assert await client.model_supports("bakllava:7b", "vision") is True

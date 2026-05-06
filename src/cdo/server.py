@@ -17,7 +17,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     # Shared resources.
     app.state.cfg = cfg
-    app.state.ollama = OllamaClient(cfg.ollama.base_url, timeout=cfg.ollama.request_timeout)
+    app.state.ollama = OllamaClient(
+        cfg.ollama.base_url,
+        timeout=cfg.ollama.request_timeout,
+        extra_vision_families=cfg.families.vision,
+        extra_tool_families=cfg.families.tools,
+    )
 
     # Routes.
     app.include_router(health.router)

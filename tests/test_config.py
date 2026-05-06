@@ -68,3 +68,24 @@ def test_load_config_honors_env_var(tmp_path, monkeypatch):
     monkeypatch.setenv("CDO_CONFIG", str(yaml_path))
     cfg = load_config()
     assert cfg.server.port == 4242
+
+
+def test_families_config_default_empty():
+    cfg = Config()
+    assert cfg.families.vision == []
+    assert cfg.families.tools == []
+
+
+def test_families_config_loaded_from_yaml(tmp_path):
+    yaml_path = tmp_path / "config.yaml"
+    yaml_path.write_text("""
+families:
+  vision:
+    - bakllava
+    - internvl
+  tools:
+    - mistral-small
+""")
+    cfg = load_config(yaml_path)
+    assert cfg.families.vision == ["bakllava", "internvl"]
+    assert cfg.families.tools == ["mistral-small"]

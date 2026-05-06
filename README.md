@@ -63,7 +63,19 @@ cdo serve &  # foreground
 - [x] Anthropic-format error responses
 - [x] Image input (base64 and URL sources) — vision-capable models only
 - [x] PDF documents — rendered per-page + text extracted
+- [x] User-extensible model family lists (`families.vision` / `families.tools` in config.yaml) for capability detection on models cdo doesn't know about yet
 
-## What's coming
+## Adding support for new models
 
-- Plan C: `cdo install / restore / doctor / launch / models / logs / config` CLI
+When Ollama ships a new vision or tool-capable model that cdo doesn't recognize on the heuristic fallback path (older Ollama versions, or models without `capabilities` metadata), you can extend the recognized family list in `~/.config/cdo/config.yaml`:
+
+```yaml
+families:
+  vision:
+    - bakllava       # adds bakllava:* as vision-capable
+    - internvl       # adds internvl:* as vision-capable
+  tools:
+    - mistral-small  # adds mistral-small:* as tool-capable
+```
+
+Built-in lists are always honored — your config only *adds* to them, so a typo here can never break detection of a built-in family.
