@@ -141,9 +141,23 @@ def quit_claude_app() -> None:
         subprocess.run(["pkill", "-f", "Claude.app"], check=False)
 
 
-def open_claude_app() -> None:
-    """Open Claude.app via macOS `open -a`."""
-    subprocess.run(["open", "-a", "Claude"], check=False)
+def open_claude_app(user_data_dir: Path | None = None) -> None:
+    """Open Claude.app, optionally pointed at an alternate user-data dir.
+
+    Without `user_data_dir`, opens Claude in its default profile (normal
+    Anthropic-cloud mode). With `user_data_dir`, passes
+    `--user-data-dir=PATH` through `open -a Claude --args ...` so Claude
+    runs against that profile — e.g. the Claude-3p directory in our case.
+
+    Once 3P mode has been bootstrapped once via `ollama launch
+    claude-desktop`, the auth state lives inside the user-data-dir and
+    subsequent launches via this path stay in 3P mode without re-running
+    the bootstrap.
+    """
+    cmd = ["open", "-a", "Claude"]
+    if user_data_dir is not None:
+        cmd += ["--args", f"--user-data-dir={user_data_dir}"]
+    subprocess.run(cmd, check=False)
 
 
 def run_ollama_launch_3p() -> None:

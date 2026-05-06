@@ -123,3 +123,29 @@ def test_open_claude_app_uses_open_dash_a():
     assert args[0][0] == "open"
     assert args[0][1] == "-a"
     assert args[0][2] == "Claude"
+
+
+def test_open_claude_app_passes_user_data_dir_when_provided(tmp_path: Path):
+    """Regression: Claude.app default profile may have stale OAuth state;
+    after `cdo install --launch`, we MUST point Claude at Claude-3p via
+    --user-data-dir or it opens the (potentially broken) default profile."""
+    target = tmp_path / "Claude-3p"
+    with patch("cdo.installer.subprocess.run") as run:
+        run.return_value = MagicMock(returncode=0)
+        open_claude_app(user_data_dir=target)
+    args, _ = run.call_args_list[0]
+    cmd = args[0]
+    assert cmd[:3] == ["open", "-a", "Claude"]
+    assert "--args" in cmd
+    user_data_arg = next(a for a in cmd if a.startswith("--user-data-dir="))
+    assert user_data_arg == f"--user-data-dir={target}"
+
+
+def test_open_claude_app_omits_user_data_dir_by_default():
+    """Calling without args opens the default profile — used by `cdo restore`."""
+    with patch("cdo.installer.subprocess.run") as run:
+        run.return_value = MagicMock(returncode=0)
+        open_claude_app()
+    args, _ = run.call_args_list[0]
+    cmd = args[0]
+    assert cmd == ["open", "-a", "Claude"]

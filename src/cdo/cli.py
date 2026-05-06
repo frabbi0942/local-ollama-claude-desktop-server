@@ -108,7 +108,11 @@ def install(launch: bool, autostart: bool,
         click.echo("Restarting Claude.app to pick up corrected config...")
         installer.quit_claude_app()
         time.sleep(2)
-        installer.open_claude_app()
+        # Pass the Claude-3p user-data-dir so Claude.app loads our 3P
+        # profile instead of the default (Anthropic-cloud) profile.
+        # Without this, `open -a Claude` opens the default profile and
+        # Claude is NOT in 3P mode regardless of any prior bootstrap.
+        installer.open_claude_app(user_data_dir=paths.base_dir)
         click.echo(f"✓ Claude.app launched in 3P mode (gateway = {gateway_url})")
     else:
         click.echo("Skipping launch (--no-launch). Run `cdo launch` to start.")
@@ -170,7 +174,7 @@ def launch() -> None:
     click.echo("Restarting Claude.app to pick up corrected config...")
     installer.quit_claude_app()
     time.sleep(2)
-    installer.open_claude_app()
+    installer.open_claude_app(user_data_dir=paths.base_dir)
     click.echo(f"✓ Claude.app opened in 3P mode (gateway = {gateway_url})")
 
 
