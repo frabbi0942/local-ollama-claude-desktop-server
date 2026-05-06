@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ServerConfig(BaseModel):
@@ -46,25 +46,26 @@ class MediaConfig(BaseModel):
 class Config(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    server: ServerConfig = ServerConfig()
-    ollama: OllamaConfig = OllamaConfig()
-    sanitizer: SanitizerConfig = SanitizerConfig()
-    tools: ToolsConfig = ToolsConfig()
-    media: MediaConfig = MediaConfig()
-    aliases: dict[str, str] = {}
+    server: ServerConfig = Field(default_factory=ServerConfig)
+    ollama: OllamaConfig = Field(default_factory=OllamaConfig)
+    sanitizer: SanitizerConfig = Field(default_factory=SanitizerConfig)
+    tools: ToolsConfig = Field(default_factory=ToolsConfig)
+    media: MediaConfig = Field(default_factory=MediaConfig)
+    aliases: dict[str, str] = Field(default_factory=dict)
     default_model: str | None = None
 
 
-_DEFAULT_PATH = Path(
-    os.environ.get(
-        "CDO_CONFIG", str(Path.home() / ".config" / "cdo" / "config.yaml")
-    )
-)
+_DEFAULT_CONFIG_PATH = Path.home() / ".config" / "cdo" / "config.yaml"
+
+
+def _default_path() -> Path:
+    override = os.environ.get("CDO_CONFIG")
+    return Path(override) if override else _DEFAULT_CONFIG_PATH
 
 
 def load_config(path: Path | None = None) -> Config:
     """Load config from YAML; return defaults if the file is missing."""
-    p = path or _DEFAULT_PATH
+    p = path or _default_path()
     if not p.exists():
         return Config()
     raw = yaml.safe_load(p.read_text()) or {}

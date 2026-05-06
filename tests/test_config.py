@@ -60,3 +60,11 @@ def test_resolve_alias_passthrough_when_no_default():
     # If neither alias nor default applies, pass through the raw model name
     # so callers can still target a specific Ollama tag directly.
     assert resolve_alias(cfg, "qwen3:32b") == "qwen3:32b"
+
+
+def test_load_config_honors_env_var(tmp_path, monkeypatch):
+    yaml_path = tmp_path / "cfg.yaml"
+    yaml_path.write_text("server:\n  port: 4242\n")
+    monkeypatch.setenv("CDO_CONFIG", str(yaml_path))
+    cfg = load_config()
+    assert cfg.server.port == 4242
