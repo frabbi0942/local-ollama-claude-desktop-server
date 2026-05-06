@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import shutil
+import sys
+from pathlib import Path
+
 import click
 
-from cdo import __version__
+from cdo import __version__, installer
 
 
 @click.group(help="Run Claude Desktop on local Ollama models.")
@@ -34,3 +38,91 @@ def serve(host: str | None, port: int | None) -> None:
 def doctor() -> None:
     from cdo.cli_doctor import run_doctor
     raise SystemExit(run_doctor())
+
+
+@main.command(help="Install Claude-3p gateway config + LaunchAgent.")
+@click.option("--launch/--no-launch", default=True,
+              help="Open Claude.app in 3P mode after install.")
+@click.option("--autostart/--no-autostart", default=True,
+              help="Install LaunchAgent so cdo serve runs at login.")
+@click.option("--base-dir", default=None,
+              type=click.Path(file_okay=False, path_type=Path),
+              help="Override Claude-3p base directory (test only).")
+@click.option("--launch-agent-dir", default=None,
+              type=click.Path(file_okay=False, path_type=Path),
+              help="Override LaunchAgent base directory (test only).")
+@click.option("--cdo-exec", default=None,
+              help="Path to cdo binary for LaunchAgent (defaults to which cdo).")
+def install(launch: bool, autostart: bool,
+            base_dir: Path | None, launch_agent_dir: Path | None,
+            cdo_exec: str | None) -> None:
+    from cdo.config import load_config
+
+    cfg = load_config()
+    paths = installer.Claude3pPaths(
+        base_dir=base_dir or installer._default_base_dir())
+    la_paths = installer.LaunchAgentPaths(
+        base_dir=launch_agent_dir or installer._default_launch_agent_dir())
+
+    click.echo("Quitting Claude.app if running...")
+    installer.quit_claude_app()
+
+    click.echo(f"Writing Claude-3p config to {paths.config_file}")
+    installer.write_claude3p_config(
+        paths,
+        gateway_url=f"http://{cfg.server.host}:{cfg.server.port}",
+        gateway_api_key="cdo",
+    )
+
+    if autostart:
+        exec_path = cdo_exec or shutil.which("cdo") or sys.argv[0]
+        click.echo(f"Installing LaunchAgent at {la_paths.plist_file}")
+        installer.write_launch_agent(la_paths, cdo_exec_path=exec_path)
+        installer.load_launch_agent(la_paths)
+        click.echo("✓ LaunchAgent loaded — cdo serve will start at login.")
+    else:
+        click.echo("Skipping LaunchAgent install (--no-autostart)")
+
+    if launch:
+        click.echo("Pointing Claude.app at Claude-3p profile...")
+        installer.run_ollama_launch_config()
+        installer.open_claude_app()
+        click.echo("✓ Claude.app opened in 3P mode")
+    else:
+        click.echo("Skipping launch (--no-launch). Run `cdo launch` to start.")
+
+
+@main.command(help="Remove Claude-3p config + LaunchAgent.")
+@click.option("--base-dir", default=None,
+              type=click.Path(file_okay=False, path_type=Path),
+              help="Override Claude-3p base directory (test only).")
+@click.option("--launch-agent-dir", default=None,
+              type=click.Path(file_okay=False, path_type=Path),
+              help="Override LaunchAgent base directory (test only).")
+def restore(base_dir: Path | None, launch_agent_dir: Path | None) -> None:
+    paths = installer.Claude3pPaths(
+        base_dir=base_dir or installer._default_base_dir())
+    la_paths = installer.LaunchAgentPaths(
+        base_dir=launch_agent_dir or installer._default_launch_agent_dir())
+
+    click.echo("Quitting Claude.app if running...")
+    installer.quit_claude_app()
+
+    click.echo("Unloading LaunchAgent...")
+    installer.unload_launch_agent(la_paths)
+    installer.remove_launch_agent(la_paths)
+
+    click.echo(f"Removing {paths.base_dir}")
+    installer.remove_claude3p_config(paths)
+
+    click.echo("Reopening Claude.app in default mode...")
+    installer.open_claude_app()
+    click.echo("✓ Restored.")
+
+
+@main.command(help="Reopen Claude.app in 3P mode (config must already exist).")
+def launch() -> None:
+    installer.quit_claude_app()
+    installer.run_ollama_launch_config()
+    installer.open_claude_app()
+    click.echo("✓ Claude.app opened in 3P mode")

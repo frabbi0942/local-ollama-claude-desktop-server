@@ -115,3 +115,75 @@ def test_doctor_handles_default_model_without_aliases():
     assert result.exception is None
     assert "default_model 'qwen3:32b' is installed" in result.output
     assert result.exit_code == 0
+
+
+def test_install_writes_config_files(tmp_path):
+    """cdo install writes Claude-3p config to the configured base_dir."""
+    from unittest.mock import patch
+    runner = CliRunner()
+    base = tmp_path / "Claude-3p"
+    la_base = tmp_path / "LaunchAgents"
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.run_ollama_launch_config"), \
+         patch("cdo.cli.installer.open_claude_app"), \
+         patch("cdo.cli.installer.load_launch_agent"):
+        result = runner.invoke(main, [
+            "install",
+            "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base),
+            "--cdo-exec", "/usr/local/bin/cdo",
+            "--no-launch",
+        ])
+    assert result.exit_code == 0, result.output
+    assert (base / "configLibrary"
+            / "00000000-0000-4000-8000-000000000114.json").exists()
+    assert (la_base / "com.cdo.proxy.plist").exists()
+
+
+def test_install_no_autostart_skips_launch_agent(tmp_path):
+    from unittest.mock import patch
+    runner = CliRunner()
+    base = tmp_path / "Claude-3p"
+    la_base = tmp_path / "LaunchAgents"
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.run_ollama_launch_config"), \
+         patch("cdo.cli.installer.open_claude_app"):
+        result = runner.invoke(main, [
+            "install",
+            "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base),
+            "--cdo-exec", "/usr/local/bin/cdo",
+            "--no-launch",
+            "--no-autostart",
+        ])
+    assert result.exit_code == 0
+    assert (base / "configLibrary"
+            / "00000000-0000-4000-8000-000000000114.json").exists()
+    # LaunchAgent NOT written
+    assert not (la_base / "com.cdo.proxy.plist").exists()
+
+
+def test_restore_removes_config_and_launch_agent(tmp_path):
+    from unittest.mock import patch
+    runner = CliRunner()
+    base = tmp_path / "Claude-3p"
+    la_base = tmp_path / "LaunchAgents"
+    # First install
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.run_ollama_launch_config"), \
+         patch("cdo.cli.installer.open_claude_app"), \
+         patch("cdo.cli.installer.load_launch_agent"):
+        runner.invoke(main, [
+            "install", "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base),
+            "--cdo-exec", "/usr/local/bin/cdo", "--no-launch"])
+    # Then restore
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.unload_launch_agent"), \
+         patch("cdo.cli.installer.open_claude_app"):
+        result = runner.invoke(main, [
+            "restore", "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base)])
+    assert result.exit_code == 0, result.output
+    assert not base.exists()
+    assert not (la_base / "com.cdo.proxy.plist").exists()
