@@ -144,3 +144,13 @@ def test_pdf_too_many_pages_raises():
 def test_pdf_zero_pages_raises():
     """Defensive: a malformed PDF with zero pages."""
     # Skip — pypdfium2 may handle this internally; document if real failure mode.
+
+
+def test_pdf_malformed_raises_invalid_request():
+    from cdo.errors import InvalidRequest
+    cfg = MediaConfig()
+    block = AnthDocumentBlock(source=AnthDocumentSourceBase64(
+        type="base64", media_type="application/pdf",
+        data=base64.standard_b64encode(b"not actually a pdf").decode()))
+    with pytest.raises(InvalidRequest, match="malformed PDF"):
+        prepare_pdf(block, cfg)

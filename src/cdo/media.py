@@ -85,32 +85,42 @@ def prepare_pdf(
     Returns (page_images_b64, extracted_text).
     """
     raw = _read_pdf_source(block, cfg)
-    pdf = pdfium.PdfDocument(raw)
-    n_pages = len(pdf)
-    if n_pages > cfg.max_pdf_pages:
-        raise InvalidRequest(
-            f"PDF has {n_pages} pages; max is {cfg.max_pdf_pages}"
-        )
+    try:
+        pdf = pdfium.PdfDocument(raw)
+    except pdfium.PdfiumError as e:
+        raise InvalidRequest(f"malformed PDF: {e}") from e
 
-    images: list[str] = []
-    text_parts: list[str] = []
-    scale = cfg.pdf_render_dpi / 72.0  # PDF native units = 72 DPI
+    try:
+        n_pages = len(pdf)
+        if n_pages > cfg.max_pdf_pages:
+            raise InvalidRequest(
+                f"PDF has {n_pages} pages; max is {cfg.max_pdf_pages}"
+            )
 
-    for i in range(n_pages):
-        page = pdf[i]
-        bitmap = page.render(scale=scale)
-        pil_img = bitmap.to_pil()
-        buf = io.BytesIO()
-        pil_img.save(buf, format="PNG")
-        images.append(base64.standard_b64encode(buf.getvalue()).decode())
-        if cfg.pdf_extract_text:
-            tp = page.get_textpage()
-            text_parts.append(tp.get_text_range() or "")
-            tp.close()
-        page.close()
+        images: list[str] = []
+        text_parts: list[str] = []
+        scale = cfg.pdf_render_dpi / 72.0  # PDF native units = 72 DPI
 
-    pdf.close()
-    return images, "\n\n".join(text_parts)
+        for i in range(n_pages):
+            page = pdf[i]
+            try:
+                bitmap = page.render(scale=scale)
+                pil_img = bitmap.to_pil()
+                buf = io.BytesIO()
+                pil_img.save(buf, format="PNG")
+                images.append(base64.standard_b64encode(buf.getvalue()).decode())
+                if cfg.pdf_extract_text:
+                    tp = page.get_textpage()
+                    try:
+                        text_parts.append(tp.get_text_range() or "")
+                    finally:
+                        tp.close()
+            finally:
+                page.close()
+
+        return images, "\n\n".join(text_parts)
+    finally:
+        pdf.close()
 
 
 def _read_pdf_source(block: "AnthDocumentBlock", cfg: "MediaConfig") -> bytes:
