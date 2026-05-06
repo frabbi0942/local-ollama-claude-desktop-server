@@ -1,0 +1,88 @@
+import json
+
+import httpx
+import pytest
+import respx
+
+from cdo.errors import ModelNotInstalled, OllamaUnreachable
+from cdo.models_types import OllamaChatChunk, OllamaChatRequest, OllamaMessage
+from cdo.ollama_client import OllamaClient
+
+BASE = "http://127.0.0.1:11434"
+
+
+@pytest.mark.asyncio
+async def test_list_models():
+    with respx.mock(base_url=BASE) as mock:
+        mock.get("/api/tags").respond(
+            200,
+            json={"models": [
+                {"name": "qwen3:32b", "size": 20_000_000_000},
+                {"name": "gemma3:12b", "size": 8_000_000_000},
+            ]},
+        )
+        client = OllamaClient(BASE)
+        models = await client.list_models()
+        assert [m["name"] for m in models] == ["qwen3:32b", "gemma3:12b"]
+
+
+@pytest.mark.asyncio
+async def test_show_model_caches_per_tag():
+    with respx.mock(base_url=BASE) as mock:
+        route = mock.post("/api/show").respond(
+            200, json={"capabilities": ["completion", "tools", "vision"]}
+        )
+        client = OllamaClient(BASE)
+        first = await client.show_model("qwen3:32b")
+        second = await client.show_model("qwen3:32b")
+        assert first == second
+        # Cache hit means only ONE network call total.
+        assert route.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_show_model_404_raises_model_not_installed():
+    with respx.mock(base_url=BASE) as mock:
+        mock.post("/api/show").respond(404, json={"error": "model not found"})
+        client = OllamaClient(BASE)
+        with pytest.raises(ModelNotInstalled):
+            await client.show_model("qwen99:bogus")
+
+
+@pytest.mark.asyncio
+async def test_chat_stream_yields_parsed_chunks():
+    body_lines = [
+        json.dumps({"model": "qwen3:32b",
+                    "message": {"role": "assistant", "content": "Hi"},
+                    "done": False}) + "\n",
+        json.dumps({"model": "qwen3:32b",
+                    "message": {"role": "assistant", "content": " there"},
+                    "done": False}) + "\n",
+        json.dumps({"model": "qwen3:32b",
+                    "message": {"role": "assistant", "content": ""},
+                    "done": True, "done_reason": "stop"}) + "\n",
+    ]
+    with respx.mock(base_url=BASE) as mock:
+        mock.post("/api/chat").respond(200, content="".join(body_lines))
+        client = OllamaClient(BASE)
+        req = OllamaChatRequest(
+            model="qwen3:32b",
+            messages=[OllamaMessage(role="user", content="hi")],
+            stream=True,
+        )
+        chunks = []
+        async for chunk in client.stream_chat(req):
+            chunks.append(chunk)
+        assert len(chunks) == 3
+        assert isinstance(chunks[0], OllamaChatChunk)
+        assert chunks[0].message.content == "Hi"
+        assert chunks[2].done is True
+
+
+@pytest.mark.asyncio
+async def test_unreachable_ollama_raises_friendly_error():
+    with respx.mock(base_url=BASE) as mock:
+        mock.get("/api/tags").mock(side_effect=httpx.ConnectError("refused"))
+        client = OllamaClient(BASE)
+        with pytest.raises(OllamaUnreachable):
+            await client.list_models()
