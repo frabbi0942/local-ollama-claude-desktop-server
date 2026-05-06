@@ -1,0 +1,140 @@
+import pytest
+
+from cdo.errors import InvalidRequest
+from cdo.models_types import AnthMessagesRequest
+from cdo.translate.request import to_ollama_request
+
+
+def make_anth(**overrides) -> AnthMessagesRequest:
+    body = {"model": "claude-opus-4-7", "messages": [], "max_tokens": 1024}
+    body.update(overrides)
+    return AnthMessagesRequest.model_validate(body)
+
+
+def test_simple_user_message_text():
+    req = make_anth(messages=[{"role": "user", "content": "Hi"}])
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    assert out.model == "qwen3:32b"
+    assert len(out.messages) == 1
+    assert out.messages[0].role == "user"
+    assert out.messages[0].content == "Hi"
+    assert out.options.num_predict == 1024
+
+
+def test_system_prompt_string_becomes_first_system_message():
+    req = make_anth(system="You are helpful.",
+                    messages=[{"role": "user", "content": "Hi"}])
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    assert out.messages[0].role == "system"
+    assert out.messages[0].content == "You are helpful."
+    assert out.messages[1].role == "user"
+
+
+def test_system_prompt_text_blocks_concatenated():
+    req = make_anth(
+        system=[{"type": "text", "text": "Be"},
+                {"type": "text", "text": " helpful."}],
+        messages=[{"role": "user", "content": "Hi"}],
+    )
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    assert out.messages[0].content == "Be helpful."
+
+
+def test_tools_definition_translated_to_ollama_shape():
+    req = make_anth(
+        messages=[{"role": "user", "content": "Hi"}],
+        tools=[{
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {"type": "object",
+                             "properties": {"city": {"type": "string"}}},
+        }],
+    )
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    assert out.tools[0].type == "function"
+    assert out.tools[0].function["name"] == "get_weather"
+    assert out.tools[0].function["description"] == "Get weather"
+    assert out.tools[0].function["parameters"] == {
+        "type": "object",
+        "properties": {"city": {"type": "string"}},
+    }
+
+
+def test_tool_use_assistant_message_becomes_tool_calls():
+    req = make_anth(messages=[
+        {"role": "user", "content": "weather?"},
+        {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_call_abc",
+             "name": "get_weather", "input": {"city": "Tokyo"}}]},
+    ])
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    assert out.messages[1].role == "assistant"
+    assert out.messages[1].tool_calls[0].id == "call_abc"  # toolu_ prefix stripped
+    assert out.messages[1].tool_calls[0].function == {
+        "name": "get_weather",
+        "arguments": {"city": "Tokyo"},
+    }
+
+
+def test_tool_result_user_message_becomes_separate_tool_role_message():
+    req = make_anth(messages=[
+        {"role": "user", "content": "weather?"},
+        {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_call_abc",
+             "name": "get_weather", "input": {"city": "Tokyo"}}]},
+        {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_call_abc",
+             "content": "Sunny, 22C"}]},
+    ])
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    assert out.messages[-1].role == "tool"
+    assert out.messages[-1].tool_call_id == "call_abc"
+    assert out.messages[-1].content == "Sunny, 22C"
+
+
+def test_assistant_thinking_blocks_dropped_from_history():
+    req = make_anth(messages=[
+        {"role": "user", "content": "x"},
+        {"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "internal"},
+            {"type": "text", "text": "answer"}]},
+    ])
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    # Thinking dropped; only the text remains.
+    assert out.messages[1].content == "answer"
+
+
+def test_streaming_flag_passes_through():
+    req = make_anth(messages=[{"role": "user", "content": "x"}], stream=True)
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    assert out.stream is True
+
+
+def test_image_block_raises_until_plan_b():
+    req = make_anth(messages=[{"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64",
+                                     "media_type": "image/png", "data": "x"}}]}])
+    with pytest.raises(InvalidRequest, match="image"):
+        to_ollama_request(req, ollama_model="qwen3:32b")
+
+
+def test_document_block_raises_until_plan_b():
+    req = make_anth(messages=[{"role": "user", "content": [
+        {"type": "document", "source": {"type": "base64",
+                                        "media_type": "application/pdf",
+                                        "data": "x"}}]}])
+    with pytest.raises(InvalidRequest, match="document"):
+        to_ollama_request(req, ollama_model="qwen3:32b")
+
+
+def test_options_propagate_temperature_top_p_stop():
+    req = make_anth(
+        messages=[{"role": "user", "content": "x"}],
+        temperature=0.7,
+        top_p=0.95,
+        stop_sequences=["END"],
+    )
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    assert out.options.temperature == 0.7
+    assert out.options.top_p == 0.95
+    assert out.options.stop == ["END"]
