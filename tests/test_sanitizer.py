@@ -75,3 +75,47 @@ def test_drop_token_at_buffer_boundary_doesnt_leak():
     out = collect(s, "before<|im_start|>after")
     text = "".join(e.text for e in out if isinstance(e, TextEvent))
     assert text == "beforeafter"
+
+
+def test_double_lt_then_thinking_extracts_correctly():
+    s = Sanitizer()
+    out = collect(s, "<<think>secret</think>after")
+    enters = [e for e in out if isinstance(e, ThinkingEnter)]
+    exits = [e for e in out if isinstance(e, ThinkingExit)]
+    deltas = "".join(e.text for e in out if isinstance(e, ThinkingDelta))
+    text = "".join(e.text for e in out if isinstance(e, TextEvent))
+    assert len(enters) == 1
+    assert len(exits) == 1
+    assert deltas == "secret"
+    assert text == "<after"
+
+
+def test_double_lt_then_drop_token_extracts_correctly():
+    s = Sanitizer()
+    out = collect(s, "<<|im_start|>after")
+    text = "".join(e.text for e in out if isinstance(e, TextEvent))
+    assert text == "<after"
+
+
+def test_partial_then_real_tag_extracts_correctly():
+    s = Sanitizer()
+    out = collect(s, "<th<think>secret</think>after")
+    deltas = "".join(e.text for e in out if isinstance(e, ThinkingDelta))
+    text = "".join(e.text for e in out if isinstance(e, TextEvent))
+    assert deltas == "secret"
+    assert text == "<thafter"
+
+
+def test_nested_think_in_thinking_state_treated_as_content():
+    s = Sanitizer()
+    out = collect(s, "<think>a<think>b</think>c")
+    enters = [e for e in out if isinstance(e, ThinkingEnter)]
+    exits = [e for e in out if isinstance(e, ThinkingExit)]
+    # Only ONE enter and ONE exit despite the nested marker.
+    assert len(enters) == 1
+    assert len(exits) == 1
+    deltas = "".join(e.text for e in out if isinstance(e, ThinkingDelta))
+    text = "".join(e.text for e in out if isinstance(e, TextEvent))
+    # Inner `<think>` is treated as content; outer `</think>` closes.
+    assert deltas == "a<think>b"
+    assert text == "c"

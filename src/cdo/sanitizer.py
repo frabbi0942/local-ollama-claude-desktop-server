@@ -125,9 +125,14 @@ class Sanitizer:
             self._buf = ""
             return
         if self._buf in THINKING_OPEN:
+            if self._state is _State.TEXT:
+                self._buf = ""
+                self._state = _State.THINKING
+                yield ThinkingEnter()
+                return
+            # Already thinking — treat the marker as content.
+            yield from self._emit_text(self._buf)
             self._buf = ""
-            self._state = _State.THINKING
-            yield ThinkingEnter()
             return
         if self._buf in THINKING_CLOSE:
             if self._state is _State.THINKING:
@@ -148,6 +153,16 @@ class Sanitizer:
                 self._buf = ""
             return
 
-        # Not a prefix anymore — false alarm. Emit what we held as text.
-        yield from self._emit_text(self._buf)
+        # Not a prefix anymore — false alarm. Find the longest non-empty proper
+        # suffix of the buffer that is itself a viable tag prefix. Emit the
+        # part before that suffix as text, and reseat the buffer to the suffix
+        # so a real tag starting there isn't lost.
+        buf = self._buf
+        for k in range(1, len(buf)):
+            suffix = buf[k:]
+            if self._is_prefix_of_any(suffix):
+                yield from self._emit_text(buf[:k])
+                self._buf = suffix
+                return
+        yield from self._emit_text(buf)
         self._buf = ""
