@@ -1,0 +1,49 @@
+# Manual smoke test (Plan A)
+
+Run after a clean `pytest` pass to verify the proxy works against a real
+Claude Desktop + Ollama setup.
+
+## Prerequisites
+
+- Ollama running with at least one tool-capable model installed
+  (e.g. `qwen3:32b`)
+- `~/.config/cdo/config.yaml` aliases the model to `claude-opus-4-7`
+- Proxy running: `uvicorn cdo.server:app --port 4000`
+- Claude Desktop pointed at `http://127.0.0.1:4000` (see README)
+
+## Cases
+
+### 1. Plain chat
+- Open Claude Desktop. Send: "Tell me a one-sentence joke."
+- **Pass:** A single sentence streams in. No `<|im_start|>` or other
+  template tokens visible.
+
+### 2. Thinking block
+- Send: "Think step by step: what's 17 × 24?"
+- **Pass:** A collapsed "Thinking" UI appears, expands to show reasoning.
+  The final answer (408) is in the main message body, separate from the
+  thinking content.
+
+### 3. Tool calling round trip
+- Configure an MCP server in Claude Desktop (filesystem is easiest).
+- Send: "List the files in my home directory."
+- **Pass:** Claude calls the tool. The result comes back. Claude then
+  produces a final summary message.
+
+### 4. Errors render cleanly
+- Stop Ollama (`pkill ollama`).
+- Send any message in Claude Desktop.
+- **Pass:** Claude Desktop shows a clear error mentioning that Ollama is
+  not reachable. (Not a generic "couldn't load configuration" toast.)
+
+### 5. Model not installed
+- In `~/.config/cdo/config.yaml`, alias `claude-opus-4-7: qwen99:bogus`.
+- Restart proxy. Send a message.
+- **Pass:** Claude Desktop shows: "Model 'qwen99:bogus' is not installed.
+  Run: ollama pull qwen99:bogus"
+
+### 6. Cancellation
+- Send a long-completion message ("Write me a 5000 word essay...").
+- Hit the stop button in Claude Desktop mid-response.
+- **Pass:** Generation stops within ~1s. No further tokens appear after
+  the stop. `ps aux | grep ollama` shows the model is no longer producing.
