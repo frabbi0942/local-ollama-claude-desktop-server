@@ -92,3 +92,26 @@ def test_doctor_warns_when_alias_target_missing():
             cli_doctor.load_config = original
     assert "missing:tag" in result.output
     assert result.exit_code != 0
+
+
+def test_doctor_handles_default_model_without_aliases():
+    """Regression: `installed` must be defined even when aliases is empty."""
+    from cdo.config import Config
+    cfg = Config()
+    cfg.aliases = {}
+    cfg.default_model = "qwen3:32b"
+
+    runner = CliRunner()
+    with respx.mock(base_url=cfg.ollama.base_url) as mock:
+        mock.get("/api/tags").respond(
+            200, json={"models": [{"name": "qwen3:32b"}]})
+        import cdo.cli_doctor as cli_doctor
+        original = cli_doctor.load_config
+        cli_doctor.load_config = lambda: cfg
+        try:
+            result = runner.invoke(main, ["doctor"])
+        finally:
+            cli_doctor.load_config = original
+    assert result.exception is None
+    assert "default_model 'qwen3:32b' is installed" in result.output
+    assert result.exit_code == 0

@@ -36,9 +36,10 @@ async def _run_async(cfg: Config) -> int:
         failures += 1
         return failures  # No point continuing without Ollama
 
+    installed = set(names)
+
     # 2. All configured aliases resolve to installed models
     if cfg.aliases:
-        installed = set(names)
         for alias, target in cfg.aliases.items():
             if target in installed:
                 click.echo(f"✓ Alias '{alias}' → '{target}' is installed")
