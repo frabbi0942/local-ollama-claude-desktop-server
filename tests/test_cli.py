@@ -124,7 +124,7 @@ def test_install_writes_config_files(tmp_path):
     base = tmp_path / "Claude-3p"
     la_base = tmp_path / "LaunchAgents"
     with patch("cdo.cli.installer.quit_claude_app"), \
-         patch("cdo.cli.installer.run_ollama_launch_config"), \
+         patch("cdo.cli.installer.run_ollama_launch_3p"), \
          patch("cdo.cli.installer.open_claude_app"), \
          patch("cdo.cli.installer.load_launch_agent"):
         result = runner.invoke(main, [
@@ -146,7 +146,7 @@ def test_install_no_autostart_skips_launch_agent(tmp_path):
     base = tmp_path / "Claude-3p"
     la_base = tmp_path / "LaunchAgents"
     with patch("cdo.cli.installer.quit_claude_app"), \
-         patch("cdo.cli.installer.run_ollama_launch_config"), \
+         patch("cdo.cli.installer.run_ollama_launch_3p"), \
          patch("cdo.cli.installer.open_claude_app"):
         result = runner.invoke(main, [
             "install",
@@ -170,7 +170,7 @@ def test_restore_removes_config_and_launch_agent(tmp_path):
     la_base = tmp_path / "LaunchAgents"
     # First install
     with patch("cdo.cli.installer.quit_claude_app"), \
-         patch("cdo.cli.installer.run_ollama_launch_config"), \
+         patch("cdo.cli.installer.run_ollama_launch_3p"), \
          patch("cdo.cli.installer.open_claude_app"), \
          patch("cdo.cli.installer.load_launch_agent"):
         runner.invoke(main, [
@@ -224,7 +224,7 @@ def test_logs_path_prints_log_path():
 def test_install_writes_config_AFTER_ollama_launch_to_avoid_overwrite(tmp_path):
     """Regression: `ollama launch claude-desktop --config` overwrites the
     Claude-3p gateway config with https://ollama.com. Our `cdo install`
-    must call `run_ollama_launch_config` FIRST, then write our config on
+    must call `run_ollama_launch_3p` FIRST, then write our config on
     top. Verify the call ORDER, not just that all functions ran.
     """
     from unittest.mock import patch, call, MagicMock
@@ -240,7 +240,7 @@ def test_install_writes_config_AFTER_ollama_launch_to_avoid_overwrite(tmp_path):
         return _impl
 
     with patch("cdo.cli.installer.quit_claude_app", side_effect=record("quit")), \
-         patch("cdo.cli.installer.run_ollama_launch_config",
+         patch("cdo.cli.installer.run_ollama_launch_3p",
                side_effect=record("ollama_launch_config")), \
          patch("cdo.cli.installer.write_claude3p_config",
                side_effect=record("write_config")), \

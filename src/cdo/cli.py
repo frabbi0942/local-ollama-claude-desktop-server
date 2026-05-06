@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import click
@@ -66,16 +67,26 @@ def install(launch: bool, autostart: bool,
 
     gateway_url = f"http://{cfg.server.host}:{cfg.server.port}"
 
-    click.echo("Quitting Claude.app if running...")
-    installer.quit_claude_app()
+    # Order of operations explanation (see docstrings on
+    # installer.run_ollama_launch_3p for the full story):
+    #
+    #   With --launch:
+    #     1. ollama launch claude-desktop      # quits Claude, writes BAD url,
+    #                                          # relaunches Claude in 3P mode
+    #     2. write_claude3p_config (CORRECT)   # overwrite the bad url
+    #     3. quit + reopen Claude              # re-read corrected config
+    #
+    #   Without --launch:
+    #     1. quit Claude (if running)
+    #     2. write_claude3p_config (CORRECT)
+    #     (LaunchAgent install only; user runs `cdo launch` later)
 
-    # NOTE on order: `ollama launch claude-desktop --config` (called below)
-    # OVERWRITES the gateway config with `https://ollama.com`. So when
-    # --launch is set we must run it FIRST, then write our correct config
-    # on top. Without --launch we simply write our config and stop.
     if launch:
-        click.echo("Pointing Claude.app at Claude-3p profile...")
-        installer.run_ollama_launch_config()
+        click.echo("Bootstrapping Claude.app into 3P mode...")
+        installer.run_ollama_launch_3p()
+    else:
+        click.echo("Quitting Claude.app if running...")
+        installer.quit_claude_app()
 
     click.echo(f"Writing Claude-3p config to {paths.config_file}")
     installer.write_claude3p_config(
@@ -94,8 +105,11 @@ def install(launch: bool, autostart: bool,
         click.echo("Skipping LaunchAgent install (--no-autostart)")
 
     if launch:
+        click.echo("Restarting Claude.app to pick up corrected config...")
+        installer.quit_claude_app()
+        time.sleep(2)
         installer.open_claude_app()
-        click.echo(f"✓ Claude.app opened in 3P mode (gateway = {gateway_url})")
+        click.echo(f"✓ Claude.app launched in 3P mode (gateway = {gateway_url})")
     else:
         click.echo("Skipping launch (--no-launch). Run `cdo launch` to start.")
 
@@ -130,10 +144,34 @@ def restore(base_dir: Path | None, launch_agent_dir: Path | None) -> None:
 
 @main.command(help="Reopen Claude.app in 3P mode (config must already exist).")
 def launch() -> None:
+    """Bootstrap Claude.app into 3P mode and re-load the existing
+    Claude-3p gateway config.
+
+    Re-runs the same 2-relaunch dance as `cdo install --launch` because
+    `ollama launch claude-desktop` always overwrites our config with
+    `https://ollama.com`. After this command, Claude.app is in 3P mode
+    pointed at the local proxy URL stored in
+    `~/Library/Application Support/Claude-3p/configLibrary/`.
+    """
+    from cdo.config import load_config
+
+    cfg = load_config()
+    paths = installer.Claude3pPaths()
+    gateway_url = f"http://{cfg.server.host}:{cfg.server.port}"
+
+    click.echo("Bootstrapping Claude.app into 3P mode...")
+    installer.run_ollama_launch_3p()
+
+    click.echo("Re-applying gateway config (ollama launch overwrote it)...")
+    installer.write_claude3p_config(
+        paths, gateway_url=gateway_url, gateway_api_key="cdo"
+    )
+
+    click.echo("Restarting Claude.app to pick up corrected config...")
     installer.quit_claude_app()
-    installer.run_ollama_launch_config()
+    time.sleep(2)
     installer.open_claude_app()
-    click.echo("✓ Claude.app opened in 3P mode")
+    click.echo(f"✓ Claude.app opened in 3P mode (gateway = {gateway_url})")
 
 
 @main.command(help="List configured aliases (alias → ollama tag).")

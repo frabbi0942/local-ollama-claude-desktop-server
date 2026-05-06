@@ -146,12 +146,25 @@ def open_claude_app() -> None:
     subprocess.run(["open", "-a", "Claude"], check=False)
 
 
-def run_ollama_launch_config() -> None:
-    """Invoke `ollama launch claude-desktop --config` to point Claude.app at
-    the alternate user-data dir. This is the only piece of the install flow
-    we don't own ourselves; future versions may replace it.
+def run_ollama_launch_3p() -> None:
+    """Invoke `ollama launch claude-desktop` (no --config).
+
+    Side effects (this is what we depend on):
+      1. Quits any running Claude.app
+      2. Writes a Claude-3p gateway config (with the WRONG url —
+         `https://ollama.com`) — caller MUST overwrite this with the correct
+         local-proxy URL afterwards
+      3. Relaunches Claude.app in 3P mode pointed at the Claude-3p profile
+
+    Why we use this instead of `ollama launch claude-desktop --config`:
+    `--config` ALSO writes the bad URL but does NOT relaunch Claude in
+    3P mode. Claude.app's 3P-mode activation is bound up with the
+    relaunch, not just with the config file's presence — pointing Claude
+    at the alternate user-data-dir via `--user-data-dir` alone leaves it
+    in normal claude.ai-login mode. So the bootstrap requires the
+    relaunch side-effect.
     """
     subprocess.run(
-        ["ollama", "launch", "claude-desktop", "--config"],
+        ["ollama", "launch", "claude-desktop"],
         check=False,
     )
