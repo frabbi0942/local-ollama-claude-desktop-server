@@ -62,3 +62,14 @@ Claude Desktop + Ollama setup.
 - Map `claude-opus-4-7` to `qwen3:32b` (not vision-capable).
 - Try sending an image.
 - **Pass:** Clean error: "Model 'qwen3:32b' (alias 'claude-opus-4-7') does not support images. Map the alias to a vision-capable model: cdo models set claude-opus-4-7 <vision-capable-model>"
+
+### 10. Install / restore round trip
+- Run `cdo install --no-launch` (writes config, installs LaunchAgent, doesn't open Claude).
+- `cdo doctor` should now show all green.
+- Run `cdo restore`.
+- Verify `~/Library/Application Support/Claude-3p/` is gone and `~/Library/LaunchAgents/com.cdo.proxy.plist` is gone.
+
+### 11. Doctor catches misconfigurations
+- Set an alias to a non-existent model: `cdo models set claude-opus-4-7 missing:tag`.
+- Run `cdo doctor`.
+- **Pass:** Doctor reports the alias as broken with the exact `ollama pull` command.

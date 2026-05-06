@@ -126,3 +126,50 @@ def launch() -> None:
     installer.run_ollama_launch_config()
     installer.open_claude_app()
     click.echo("✓ Claude.app opened in 3P mode")
+
+
+@main.command(help="List configured aliases (alias → ollama tag).")
+def models() -> None:
+    from cdo.config import load_config
+
+    cfg = load_config()
+    if not cfg.aliases:
+        click.echo("No aliases configured.")
+        return
+    for alias, target in cfg.aliases.items():
+        click.echo(f"  {alias} → {target}")
+    if cfg.default_model:
+        click.echo(f"\ndefault_model: {cfg.default_model}")
+
+
+@main.group(help="Inspect or edit the cdo config.")
+def config() -> None:
+    pass
+
+
+@config.command("show", help="Print the effective merged config.")
+def config_show() -> None:
+    from cdo.config import load_config
+
+    cfg = load_config()
+    click.echo(cfg.model_dump_json(indent=2))
+
+
+@main.command(help="Tail the cdo proxy log.")
+@click.option("--path", "show_path", is_flag=True,
+              help="Print the log path and exit.")
+@click.option("-f", "--follow", "follow", is_flag=True,
+              help="Follow log output (like tail -f).")
+def logs(show_path: bool, follow: bool) -> None:
+    log_path = Path.home() / "Library" / "Logs" / "cdo" / "cdo.log"
+    if show_path or not log_path.exists():
+        click.echo(str(log_path))
+        if not log_path.exists() and not show_path:
+            click.echo("(log file does not exist yet)")
+        return
+    import subprocess
+    cmd = ["tail"]
+    if follow:
+        cmd.append("-f")
+    cmd.append(str(log_path))
+    subprocess.run(cmd)

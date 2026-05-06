@@ -2,9 +2,8 @@
 
 Run Claude Desktop on local Ollama models.
 
-> **Status: Plan A alpha.** The proxy works end-to-end (text, streaming,
-> thinking blocks, tool calling). Vision/PDF and the polished `cdo install`
-> CLI come in Plans B and C — for now you wire it up manually.
+> **Status: v0.1 alpha.** All planned features ship: streaming chat,
+> thinking blocks, tool calling, vision, PDF, and a one-command installer.
 
 ## Prerequisites
 
@@ -27,50 +26,32 @@ uv pip install -e ".[dev]"
 ## Run
 
 ```bash
-uvicorn cdo.server:app --host 127.0.0.1 --port 4000
+cdo install --launch
 ```
 
-Verify:
+That's it. `install` writes the Claude-3p gateway config, installs a
+LaunchAgent so the proxy starts at login, points Claude.app at the
+alternate profile, and opens Claude.app in 3P mode.
+
+To verify:
 
 ```bash
-curl http://127.0.0.1:4000/healthz
-# {"status":"ok"}
-
-curl http://127.0.0.1:4000/v1/models
-# {"data":[...installed Ollama models...]}
+cdo doctor
 ```
 
-## Test from Claude Desktop (Plan A — manual setup)
+To revert:
 
-1. **Configure aliases.** Create `~/.config/cdo/config.yaml`:
+```bash
+cdo restore
+```
 
-   ```yaml
-   aliases:
-     claude-opus-4-7: qwen3:32b
-   default_model: qwen3:32b
-   ```
+## Manual setup (only if you don't want the installer)
 
-2. **Restart the proxy** to pick up the config.
-
-3. **Point Claude Desktop at it.** Use Ollama's launcher and patch the
-   gateway URL afterwards (until Plan C automates this):
-
-   ```bash
-   ollama launch claude-desktop --config
-   python3 -c "
-   import json, os
-   p = os.path.expanduser('~/Library/Application Support/Claude-3p/configLibrary/00000000-0000-4000-8000-000000000114.json')
-   json.dump({
-     'inferenceProvider': 'gateway',
-     'inferenceGatewayBaseUrl': 'http://127.0.0.1:4000',
-     'inferenceGatewayApiKey': 'cdo',
-     'disableDeploymentModeChooser': True,
-   }, open(p, 'w'), indent=2)
-   "
-   open -a Claude
-   ```
-
-4. **Smoke test** via the checklist in `docs/SMOKE_TEST.md`.
+```bash
+cdo serve &  # foreground
+# Then patch ~/Library/Application Support/Claude-3p/configLibrary/...
+# manually as documented in docs/MANUAL_SETUP.md
+```
 
 ## What works (Plan A + B)
 

@@ -187,3 +187,35 @@ def test_restore_removes_config_and_launch_agent(tmp_path):
     assert result.exit_code == 0, result.output
     assert not base.exists()
     assert not (la_base / "com.cdo.proxy.plist").exists()
+
+
+def test_models_show_lists_aliases(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("""
+aliases:
+  claude-opus-4-7: qwen3:32b
+  claude-haiku-4-5: gemma3:12b
+""")
+    monkeypatch.setenv("CDO_CONFIG", str(cfg_file))
+    runner = CliRunner()
+    result = runner.invoke(main, ["models"])
+    assert result.exit_code == 0
+    assert "claude-opus-4-7 → qwen3:32b" in result.output
+    assert "claude-haiku-4-5 → gemma3:12b" in result.output
+
+
+def test_config_show_prints_effective_config(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("server:\n  port: 4321\n")
+    monkeypatch.setenv("CDO_CONFIG", str(cfg_file))
+    runner = CliRunner()
+    result = runner.invoke(main, ["config", "show"])
+    assert result.exit_code == 0
+    assert "4321" in result.output
+
+
+def test_logs_path_prints_log_path():
+    runner = CliRunner()
+    result = runner.invoke(main, ["logs", "--path"])
+    assert result.exit_code == 0
+    assert "cdo.log" in result.output
