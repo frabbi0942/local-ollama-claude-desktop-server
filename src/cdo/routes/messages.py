@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from cdo.config import resolve_alias
-from cdo.errors import InvalidRequest
+from cdo.errors import CDOError, InvalidRequest
 from cdo.models_types import AnthMessagesRequest
 from cdo.translate.request import to_ollama_request
 from cdo.translate.response import from_ollama_stream
@@ -20,7 +20,7 @@ router = APIRouter()
 
 
 def _sse_serialize(event: dict[str, Any]) -> bytes:
-    return f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
+    return f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n".encode()
 
 
 @router.post("/v1/messages")
@@ -38,26 +38,40 @@ async def post_messages(req: Request):
 
     if anth_req.stream:
         return StreamingResponse(
-            _sse_iter(ollama, ollama_req, anth_req.model),
+            _sse_iter(req, ollama, ollama_req, anth_req.model),
             media_type="text/event-stream",
             headers={"cache-control": "no-cache"},
         )
 
-    # Non-streaming: assemble the full response from the SSE event stream.
     return JSONResponse(
         await _collect_non_streaming(ollama, ollama_req, anth_req.model)
     )
 
 
-async def _sse_iter(ollama, ollama_req, model_alias: str) -> AsyncIterator[bytes]:
-    stream = ollama.stream_chat(ollama_req)
-    async for event in from_ollama_stream(stream, model_alias=model_alias):
-        yield _sse_serialize(event)
+async def _sse_iter(req: Request, ollama, ollama_req, model_alias: str) -> AsyncIterator[bytes]:
+    try:
+        ollama_req = ollama_req.model_copy(update={"stream": True})
+        stream = ollama.stream_chat(ollama_req)
+        async for event in from_ollama_stream(stream, model_alias=model_alias):
+            if await req.is_disconnected():
+                # Client closed the connection — stop pulling tokens.
+                # Closing the generator unwinds the httpx stream context manager,
+                # which sends Ollama a TCP RST so it stops generating.
+                return
+            yield _sse_serialize(event)
+    except CDOError as e:
+        yield _sse_serialize({
+            "type": "error",
+            "error": {"type": e.anthropic_type, "message": e.message},
+        })
+    except Exception as e:  # noqa: BLE001
+        yield _sse_serialize({
+            "type": "error",
+            "error": {"type": "api_error", "message": str(e)},
+        })
 
 
 async def _collect_non_streaming(ollama, ollama_req, model_alias: str) -> dict[str, Any]:
-    # Force stream=True at the Ollama layer so we still go through the unified
-    # event pipeline, then fold the events back into a single Anthropic message.
     ollama_req = ollama_req.model_copy(update={"stream": True})
     stream = ollama.stream_chat(ollama_req)
 
@@ -80,7 +94,6 @@ async def _collect_non_streaming(ollama, ollama_req, model_alias: str) -> dict[s
             elif d["type"] == "thinking_delta":
                 open_block["thinking"] = open_block.get("thinking", "") + d["thinking"]
             elif d["type"] == "input_json_delta":
-                # Accumulate, then parse on block close.
                 open_block.setdefault("_partial_json", "")
                 open_block["_partial_json"] += d["partial_json"]
         elif et == "content_block_stop" and open_block is not None:

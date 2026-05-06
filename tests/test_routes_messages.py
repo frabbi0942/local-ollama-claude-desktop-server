@@ -148,3 +148,24 @@ def test_invalid_request_returns_anthropic_error():
     assert resp.status_code == 400
     body = resp.json()
     assert body["error"]["type"] == "invalid_request_error"
+
+
+def test_streaming_emits_error_event_when_ollama_unreachable():
+    import httpx
+    cfg = Config()
+    cfg.aliases = {"claude-opus-4-7": "qwen3:32b"}
+    app = create_app(cfg)
+    with respx.mock(base_url=cfg.ollama.base_url) as mock:
+        mock.post("/api/chat").mock(side_effect=httpx.ConnectError("refused"))
+        client = TestClient(app)
+        with client.stream("POST", "/v1/messages", json={
+            "model": "claude-opus-4-7",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 100,
+            "stream": True,
+        }) as resp:
+            assert resp.status_code == 200
+            payload = resp.read().decode()
+    # An error event must appear in the SSE body.
+    assert "event: error" in payload
+    assert "\"type\": \"api_error\"" in payload
