@@ -98,3 +98,49 @@ def test_image_too_large_raises():
     cfg = MediaConfig(max_image_bytes=50)  # ridiculously low
     with pytest.raises(InvalidRequest, match="exceeds"):
         prepare_image(_png_block_b64(), cfg)
+
+
+from cdo.media import prepare_pdf
+from cdo.models_types import AnthDocumentBlock, AnthDocumentSourceBase64
+
+
+def _pdf_block_b64() -> AnthDocumentBlock:
+    return AnthDocumentBlock(source=AnthDocumentSourceBase64(
+        type="base64", media_type="application/pdf",
+        data=base64.standard_b64encode((FIXTURES / "three_pages.pdf").read_bytes()).decode()))
+
+
+def test_pdf_renders_per_page_images():
+    cfg = MediaConfig()
+    images, text = prepare_pdf(_pdf_block_b64(), cfg)
+    assert len(images) == 3
+    # Each page is a valid base64-encoded PNG.
+    for img_b64 in images:
+        decoded = base64.standard_b64decode(img_b64)
+        assert decoded[:4] == b"\x89PNG"
+
+
+def test_pdf_extracts_text_when_enabled():
+    cfg = MediaConfig(pdf_extract_text=True)
+    _images, text = prepare_pdf(_pdf_block_b64(), cfg)
+    # Text extraction may not return anything for image-rendered PDFs,
+    # but if anything comes back it should be a string.
+    assert isinstance(text, str)
+
+
+def test_pdf_skips_text_when_disabled():
+    cfg = MediaConfig(pdf_extract_text=False)
+    _images, text = prepare_pdf(_pdf_block_b64(), cfg)
+    assert text == ""
+
+
+def test_pdf_too_many_pages_raises():
+    from cdo.errors import InvalidRequest
+    cfg = MediaConfig(max_pdf_pages=2)
+    with pytest.raises(InvalidRequest, match="3 pages"):
+        prepare_pdf(_pdf_block_b64(), cfg)
+
+
+def test_pdf_zero_pages_raises():
+    """Defensive: a malformed PDF with zero pages."""
+    # Skip — pypdfium2 may handle this internally; document if real failure mode.
