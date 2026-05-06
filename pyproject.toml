@@ -10,6 +10,8 @@ dependencies = [
     "uvicorn[standard]>=0.27",
     "pydantic>=2.6",
     "pyyaml>=6.0",
+    "Pillow>=10.0",
+    "pypdfium2>=4.30",
 ]
 
 [project.optional-dependencies]
