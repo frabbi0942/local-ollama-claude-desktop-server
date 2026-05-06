@@ -64,13 +64,23 @@ def install(launch: bool, autostart: bool,
     la_paths = installer.LaunchAgentPaths(
         base_dir=launch_agent_dir or installer._default_launch_agent_dir())
 
+    gateway_url = f"http://{cfg.server.host}:{cfg.server.port}"
+
     click.echo("Quitting Claude.app if running...")
     installer.quit_claude_app()
+
+    # NOTE on order: `ollama launch claude-desktop --config` (called below)
+    # OVERWRITES the gateway config with `https://ollama.com`. So when
+    # --launch is set we must run it FIRST, then write our correct config
+    # on top. Without --launch we simply write our config and stop.
+    if launch:
+        click.echo("Pointing Claude.app at Claude-3p profile...")
+        installer.run_ollama_launch_config()
 
     click.echo(f"Writing Claude-3p config to {paths.config_file}")
     installer.write_claude3p_config(
         paths,
-        gateway_url=f"http://{cfg.server.host}:{cfg.server.port}",
+        gateway_url=gateway_url,
         gateway_api_key="cdo",
     )
 
@@ -84,10 +94,8 @@ def install(launch: bool, autostart: bool,
         click.echo("Skipping LaunchAgent install (--no-autostart)")
 
     if launch:
-        click.echo("Pointing Claude.app at Claude-3p profile...")
-        installer.run_ollama_launch_config()
         installer.open_claude_app()
-        click.echo("✓ Claude.app opened in 3P mode")
+        click.echo(f"✓ Claude.app opened in 3P mode (gateway = {gateway_url})")
     else:
         click.echo("Skipping launch (--no-launch). Run `cdo launch` to start.")
 

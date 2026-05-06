@@ -219,3 +219,49 @@ def test_logs_path_prints_log_path():
     result = runner.invoke(main, ["logs", "--path"])
     assert result.exit_code == 0
     assert "cdo.log" in result.output
+
+
+def test_install_writes_config_AFTER_ollama_launch_to_avoid_overwrite(tmp_path):
+    """Regression: `ollama launch claude-desktop --config` overwrites the
+    Claude-3p gateway config with https://ollama.com. Our `cdo install`
+    must call `run_ollama_launch_config` FIRST, then write our config on
+    top. Verify the call ORDER, not just that all functions ran.
+    """
+    from unittest.mock import patch, call, MagicMock
+    runner = CliRunner()
+    base = tmp_path / "Claude-3p"
+    la_base = tmp_path / "LaunchAgents"
+
+    sequence: list[str] = []
+
+    def record(name):
+        def _impl(*a, **kw):
+            sequence.append(name)
+        return _impl
+
+    with patch("cdo.cli.installer.quit_claude_app", side_effect=record("quit")), \
+         patch("cdo.cli.installer.run_ollama_launch_config",
+               side_effect=record("ollama_launch_config")), \
+         patch("cdo.cli.installer.write_claude3p_config",
+               side_effect=record("write_config")), \
+         patch("cdo.cli.installer.write_launch_agent",
+               side_effect=record("write_la")), \
+         patch("cdo.cli.installer.load_launch_agent",
+               side_effect=record("load_la")), \
+         patch("cdo.cli.installer.open_claude_app",
+               side_effect=record("open_claude")):
+        result = runner.invoke(main, [
+            "install",
+            "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base),
+            "--cdo-exec", "/usr/local/bin/cdo",
+        ])
+    assert result.exit_code == 0, result.output
+
+    # The critical invariant: ollama_launch_config must come BEFORE write_config,
+    # otherwise our gateway URL gets clobbered.
+    assert sequence.index("ollama_launch_config") < sequence.index("write_config"), \
+        f"write_config ran before ollama_launch_config; ordering: {sequence}"
+    # And open_claude must come AFTER write_config, so Claude reads our URL.
+    assert sequence.index("write_config") < sequence.index("open_claude"), \
+        f"open_claude ran before write_config; ordering: {sequence}"
