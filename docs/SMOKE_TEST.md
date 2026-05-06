@@ -47,3 +47,18 @@ Claude Desktop + Ollama setup.
 - Hit the stop button in Claude Desktop mid-response.
 - **Pass:** Generation stops within ~1s. No further tokens appear after
   the stop. `ps aux | grep ollama` shows the model is no longer producing.
+
+### 7. Image input
+- Map a vision-capable model: `cdo` config aliases `claude-opus-4-7` to `gemma3:12b`.
+- In Claude Desktop, paste a screenshot and ask "what's in this image?"
+- **Pass:** Claude describes the contents accurately. No "image content blocks not supported" error.
+
+### 8. PDF input
+- With same vision-capable mapping.
+- Drop a 1-2 page PDF into Claude Desktop and ask "summarize this document."
+- **Pass:** Claude reads the PDF and returns a coherent summary referencing actual content.
+
+### 9. Vision-incapable model rejection
+- Map `claude-opus-4-7` to `qwen3:32b` (not vision-capable).
+- Try sending an image.
+- **Pass:** Clean error: "Model 'qwen3:32b' (alias 'claude-opus-4-7') does not support images. Map the alias to a vision-capable model: cdo models set claude-opus-4-7 <vision-capable-model>"

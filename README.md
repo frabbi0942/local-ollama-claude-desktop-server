@@ -12,6 +12,8 @@ Run Claude Desktop on local Ollama models.
 - [Ollama](https://ollama.com) running on `http://127.0.0.1:11434`
 - At least one Ollama model that supports tools (recommended:
   `ollama pull qwen3:32b`)
+- A vision-capable Ollama model if you'll use images/PDFs (recommended:
+  `ollama pull gemma3:12b` or `ollama pull qwen3-vl:32b`)
 
 ## Install
 
@@ -70,7 +72,7 @@ curl http://127.0.0.1:4000/v1/models
 
 4. **Smoke test** via the checklist in `docs/SMOKE_TEST.md`.
 
-## What works in Plan A
+## What works (Plan A + B)
 
 - [x] Streaming chat
 - [x] Non-streaming chat
@@ -78,8 +80,9 @@ curl http://127.0.0.1:4000/v1/models
 - [x] Thinking blocks (Qwen3, gpt-oss Harmony, DeepSeek-R1)
 - [x] Native tool calling (Anthropic ↔ Ollama)
 - [x] Anthropic-format error responses
+- [x] Image input (base64 and URL sources) — vision-capable models only
+- [x] PDF documents — rendered per-page + text extracted
 
 ## What's coming
 
-- Plan B: vision (image content blocks) + PDFs (document blocks)
 - Plan C: `cdo install / restore / doctor / launch / models / logs / config` CLI
