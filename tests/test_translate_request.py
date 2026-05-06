@@ -110,21 +110,37 @@ def test_streaming_flag_passes_through():
     assert out.stream is True
 
 
-def test_image_block_raises_until_plan_b():
+def test_image_block_passthrough():
+    import base64
+    from pathlib import Path
+    fixture = Path(__file__).parent / "fixtures" / "media" / "tiny.png"
+    img_b64 = base64.standard_b64encode(fixture.read_bytes()).decode()
     req = make_anth(messages=[{"role": "user", "content": [
+        {"type": "text", "text": "what's this?"},
         {"type": "image", "source": {"type": "base64",
-                                     "media_type": "image/png", "data": "x"}}]}])
-    with pytest.raises(InvalidRequest, match="image"):
-        to_ollama_request(req, ollama_model="qwen3:32b")
+                                     "media_type": "image/png",
+                                     "data": img_b64}}]}])
+    out = to_ollama_request(req, ollama_model="gemma3:12b")
+    msg = out.messages[0]
+    assert msg.content == "what's this?"
+    assert msg.images is not None
+    assert len(msg.images) == 1
 
 
-def test_document_block_raises_until_plan_b():
+def test_document_pdf_renders_to_images():
+    import base64
+    from pathlib import Path
+    fixture = Path(__file__).parent / "fixtures" / "media" / "three_pages.pdf"
+    pdf_b64 = base64.standard_b64encode(fixture.read_bytes()).decode()
     req = make_anth(messages=[{"role": "user", "content": [
         {"type": "document", "source": {"type": "base64",
                                         "media_type": "application/pdf",
-                                        "data": "x"}}]}])
-    with pytest.raises(InvalidRequest, match="document"):
-        to_ollama_request(req, ollama_model="qwen3:32b")
+                                        "data": pdf_b64}}]}])
+    out = to_ollama_request(req, ollama_model="gemma3:12b")
+    msg = out.messages[0]
+    assert msg.images is not None
+    assert len(msg.images) == 3
+    assert "PDF" in msg.content
 
 
 def test_options_propagate_temperature_top_p_stop():

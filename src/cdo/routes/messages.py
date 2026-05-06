@@ -11,12 +11,21 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from cdo.config import resolve_alias
-from cdo.errors import CDOError, InvalidRequest
+from cdo.errors import CDOError, InvalidRequest, ModelDoesNotSupportVision
 from cdo.models_types import AnthMessagesRequest
 from cdo.translate.request import to_ollama_request
 from cdo.translate.response import from_ollama_stream
 
 router = APIRouter()
+
+
+def _request_has_media(req: AnthMessagesRequest) -> bool:
+    from cdo.models_types import AnthDocumentBlock, AnthImageBlock
+    for msg in req.messages:
+        for block in msg.content:
+            if isinstance(block, (AnthImageBlock, AnthDocumentBlock)):
+                return True
+    return False
 
 
 def _sse_serialize(event: dict[str, Any]) -> bytes:
@@ -34,7 +43,15 @@ async def post_messages(req: Request):
     cfg = req.app.state.cfg
     ollama = req.app.state.ollama
     ollama_model = resolve_alias(cfg, anth_req.model)
-    ollama_req = to_ollama_request(anth_req, ollama_model=ollama_model)
+
+    # If the request includes images or PDFs, the resolved model must support vision.
+    if _request_has_media(anth_req):
+        if not await ollama.model_supports(ollama_model, "vision"):
+            raise ModelDoesNotSupportVision(model=ollama_model, alias=anth_req.model)
+
+    ollama_req = to_ollama_request(
+        anth_req, ollama_model=ollama_model, media_cfg=cfg.media
+    )
 
     if anth_req.stream:
         return StreamingResponse(

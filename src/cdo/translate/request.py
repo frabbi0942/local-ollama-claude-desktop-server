@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from cdo.config import MediaConfig
 from cdo.errors import InvalidRequest
+from cdo.media import prepare_image, prepare_pdf
 from cdo.models_types import (
     AnthDocumentBlock,
     AnthImageBlock,
@@ -35,13 +37,18 @@ def _system_to_string(system: str | list[AnthTextBlock] | None) -> str | None:
     return "".join(block.text for block in system)
 
 
-def _translate_message(msg: AnthMessage) -> list[OllamaMessage]:
+def _translate_message(
+    msg: AnthMessage,
+    *,
+    media_cfg: MediaConfig,
+) -> list[OllamaMessage]:
     """A single Anthropic message can produce one or more Ollama messages.
 
     Tool results in a user message become standalone tool-role messages;
     everything else collapses into one message.
     """
     text_parts: list[str] = []
+    images_acc: list[str] = []
     tool_calls: list[OllamaToolCall] = []
     tool_results: list[OllamaMessage] = []
 
@@ -68,29 +75,50 @@ def _translate_message(msg: AnthMessage) -> list[OllamaMessage]:
                 content=content,
             ))
         elif isinstance(block, AnthImageBlock):
-            raise InvalidRequest(
-                "image content blocks are not supported in this build "
-                "(Plan B will add vision support)"
-            )
+            images_acc.append(prepare_image(block, media_cfg))
         elif isinstance(block, AnthDocumentBlock):
-            raise InvalidRequest(
-                "document content blocks are not supported in this build "
-                "(Plan B will add PDF support)"
-            )
+            if block.source.type == "text":
+                # Plain-text document — inline into content
+                text_parts.append(f"\n[document {block.title or ''}]\n{block.source.data}\n")
+            elif block.source.media_type == "application/pdf":
+                page_images, extracted = prepare_pdf(block, media_cfg)
+                images_acc.extend(page_images)
+                if extracted.strip():
+                    text_parts.append(
+                        f"\n[PDF: {block.title or 'document'} — "
+                        f"{len(page_images)} pages]\n"
+                        f"Extracted text:\n{extracted}\n"
+                    )
+                else:
+                    text_parts.append(
+                        f"\n[PDF: {block.title or 'document'} — "
+                        f"{len(page_images)} pages, image-rendered]\n"
+                    )
+            else:
+                raise InvalidRequest(
+                    f"unsupported document media_type: {block.source.media_type}"
+                )
 
     out: list[OllamaMessage] = []
-    if text_parts or tool_calls:
+    if text_parts or tool_calls or images_acc:
         out.append(OllamaMessage(
             role=msg.role,
             content="".join(text_parts),
+            images=images_acc or None,
             tool_calls=tool_calls or None,
         ))
     out.extend(tool_results)
     return out
 
 
-def to_ollama_request(req: AnthMessagesRequest, ollama_model: str) -> OllamaChatRequest:
+def to_ollama_request(
+    req: AnthMessagesRequest,
+    ollama_model: str,
+    *,
+    media_cfg: MediaConfig | None = None,
+) -> OllamaChatRequest:
     """Pure function: Anthropic request → Ollama chat request."""
+    media_cfg = media_cfg or MediaConfig()
 
     messages: list[OllamaMessage] = []
 
@@ -99,7 +127,7 @@ def to_ollama_request(req: AnthMessagesRequest, ollama_model: str) -> OllamaChat
         messages.append(OllamaMessage(role="system", content=system_text))
 
     for m in req.messages:
-        messages.extend(_translate_message(m))
+        messages.extend(_translate_message(m, media_cfg=media_cfg))
 
     tools = None
     if req.tools:

@@ -169,3 +169,26 @@ def test_streaming_emits_error_event_when_ollama_unreachable():
     # An error event must appear in the SSE body.
     assert "event: error" in payload
     assert "\"type\": \"api_error\"" in payload
+
+
+def test_image_with_non_vision_model_raises():
+    cfg = Config()
+    cfg.aliases = {"claude-opus-4-7": "qwen3:32b"}  # not vision-capable
+    app = create_app(cfg)
+    with respx.mock(base_url=cfg.ollama.base_url) as mock:
+        mock.post("/api/show").respond(
+            200, json={"capabilities": ["completion", "tools"]})
+        client = TestClient(app)
+        resp = client.post("/v1/messages", json={
+            "model": "claude-opus-4-7",
+            "messages": [{"role": "user", "content": [
+                {"type": "image",
+                 "source": {"type": "base64",
+                            "media_type": "image/png",
+                            "data": "iVBORw0KGgo="}}]}],
+            "max_tokens": 100,
+        })
+        assert resp.status_code == 400
+        body = resp.json()
+        assert body["error"]["type"] == "invalid_request_error"
+        assert "vision" in body["error"]["message"].lower()
