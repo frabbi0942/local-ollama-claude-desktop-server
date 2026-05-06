@@ -23,3 +23,72 @@ def test_cdo_unknown_command_returns_nonzero():
     runner = CliRunner()
     result = runner.invoke(main, ["nonsense-command"])
     assert result.exit_code != 0
+
+
+import respx
+from click.testing import CliRunner
+
+from cdo.cli import main
+
+
+def test_doctor_passes_when_ollama_reachable_with_models():
+    from cdo.config import Config
+    cfg = Config()
+    cfg.aliases = {"claude-opus-4-7": "qwen3:32b"}
+
+    runner = CliRunner()
+    with respx.mock(base_url=cfg.ollama.base_url) as mock:
+        mock.get("/api/tags").respond(200, json={
+            "models": [{"name": "qwen3:32b"}],
+        })
+        # We need to inject our cfg. The simplest path: monkeypatch load_config.
+        import cdo.cli_doctor as cli_doctor
+        original = cli_doctor.load_config
+        cli_doctor.load_config = lambda: cfg
+        try:
+            result = runner.invoke(main, ["doctor"])
+        finally:
+            cli_doctor.load_config = original
+    assert "Ollama reachable" in result.output
+    assert "qwen3:32b" in result.output
+    assert result.exit_code == 0
+
+
+def test_doctor_fails_when_ollama_unreachable():
+    import httpx
+    from cdo.config import Config
+
+    cfg = Config()
+    runner = CliRunner()
+    with respx.mock(base_url=cfg.ollama.base_url) as mock:
+        mock.get("/api/tags").mock(side_effect=httpx.ConnectError("refused"))
+        import cdo.cli_doctor as cli_doctor
+        original = cli_doctor.load_config
+        cli_doctor.load_config = lambda: cfg
+        try:
+            result = runner.invoke(main, ["doctor"])
+        finally:
+            cli_doctor.load_config = original
+    assert "Ollama reachable" not in result.output or "✗" in result.output
+    # Doctor returns non-zero when checks fail
+    assert result.exit_code != 0
+
+
+def test_doctor_warns_when_alias_target_missing():
+    from cdo.config import Config
+    cfg = Config()
+    cfg.aliases = {"claude-opus-4-7": "missing:tag"}
+    runner = CliRunner()
+    with respx.mock(base_url=cfg.ollama.base_url) as mock:
+        mock.get("/api/tags").respond(200, json={
+            "models": [{"name": "qwen3:32b"}],  # missing:tag is not installed
+        })
+        import cdo.cli_doctor as cli_doctor
+        original = cli_doctor.load_config
+        cli_doctor.load_config = lambda: cfg
+        try:
+            result = runner.invoke(main, ["doctor"])
+        finally:
+            cli_doctor.load_config = original
+    assert "missing:tag" in result.output
+    assert result.exit_code != 0
