@@ -154,3 +154,51 @@ def test_options_propagate_temperature_top_p_stop():
     assert out.options.temperature == 0.7
     assert out.options.top_p == 0.95
     assert out.options.stop == ["END"]
+
+
+def test_server_side_tools_validate_without_input_schema():
+    """Anthropic server-side tools (web_search, bash, text_editor) have no
+    `input_schema` field — they're executed by Anthropic's servers, not the
+    model. Validation must accept them so the request doesn't 400."""
+    req = make_anth(
+        messages=[{"role": "user", "content": "weather?"}],
+        tools=[
+            {"type": "web_search_20250305", "name": "web_search", "max_uses": 8},
+            {"type": "bash_20250124", "name": "bash"},
+        ],
+    )
+    # Should not raise during validation.
+    assert len(req.tools) == 2
+    assert req.tools[0].type == "web_search_20250305"
+    assert req.tools[0].input_schema is None
+
+
+def test_server_side_tools_dropped_from_ollama_payload():
+    """Server-side tools must not be forwarded to Ollama (no equivalent)."""
+    req = make_anth(
+        messages=[{"role": "user", "content": "x"}],
+        tools=[
+            {"type": "web_search_20250305", "name": "web_search", "max_uses": 8},
+            # Mix in a real function tool to verify it survives.
+            {"name": "get_weather", "description": "x",
+             "input_schema": {"type": "object",
+                              "properties": {"city": {"type": "string"}}}},
+        ],
+    )
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    assert out.tools is not None
+    assert len(out.tools) == 1
+    assert out.tools[0].function["name"] == "get_weather"
+
+
+def test_only_server_side_tools_means_no_tools_in_payload():
+    """If ALL tools are server-side, Ollama gets no tools field — not an
+    empty array, which some Ollama versions reject."""
+    req = make_anth(
+        messages=[{"role": "user", "content": "x"}],
+        tools=[
+            {"type": "web_search_20250305", "name": "web_search", "max_uses": 8},
+        ],
+    )
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    assert out.tools is None

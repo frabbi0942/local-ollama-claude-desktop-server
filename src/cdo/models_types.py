@@ -103,9 +103,30 @@ class AnthMessage(BaseModel):
 
 
 class AnthToolDefinition(BaseModel):
+    """Tool definition as sent by Claude Desktop.
+
+    Two flavors:
+
+    1. **Function tools** (the standard) — have `input_schema`, model can call:
+           {"name": "get_weather", "input_schema": {...}}
+       These are forwarded to Ollama as standard function tools.
+
+    2. **Server-side tools** (Anthropic-implemented) — have a `type` like
+       `web_search_20250305`, `bash_20250124`, `text_editor_20250429` and
+       NO input_schema. Anthropic's API executes these server-side. Local
+       Ollama has no equivalent, so we accept them at validation time but
+       drop them at translation time (`translate.request.to_ollama_request`).
+
+    To support both, `input_schema` is optional and unknown fields like
+    `type`, `max_uses`, `cache_control` are tolerated via `extra="allow"`.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
     name: str
     description: str | None = None
-    input_schema: dict[str, Any]
+    input_schema: dict[str, Any] | None = None
+    type: str | None = None  # set on server-side tools, absent on function tools
 
 
 class AnthToolChoice(BaseModel):

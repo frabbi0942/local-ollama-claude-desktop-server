@@ -131,17 +131,23 @@ def to_ollama_request(
 
     tools = None
     if req.tools:
-        tools = [
-            OllamaToolDefinition(
-                type="function",
-                function={
-                    "name": t.name,
-                    **({"description": t.description} if t.description else {}),
-                    "parameters": t.input_schema,
-                },
-            )
-            for t in req.tools
-        ]
+        # Server-side tools (web_search_20250305, bash_20250124, etc.) have no
+        # input_schema and are executed by Anthropic's servers. Local Ollama
+        # has no equivalent, so we drop them silently — the model just won't
+        # see them as available. See AnthToolDefinition docstring.
+        forwardable = [t for t in req.tools if t.input_schema is not None]
+        if forwardable:
+            tools = [
+                OllamaToolDefinition(
+                    type="function",
+                    function={
+                        "name": t.name,
+                        **({"description": t.description} if t.description else {}),
+                        "parameters": t.input_schema,
+                    },
+                )
+                for t in forwardable
+            ]
 
     options = OllamaOptions(
         num_predict=req.max_tokens,
