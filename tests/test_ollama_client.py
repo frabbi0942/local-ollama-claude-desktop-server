@@ -86,3 +86,36 @@ async def test_unreachable_ollama_raises_friendly_error():
         client = OllamaClient(BASE)
         with pytest.raises(OllamaUnreachable):
             await client.list_models()
+
+
+@pytest.mark.asyncio
+async def test_show_model_unreachable_raises_friendly_error():
+    with respx.mock(base_url=BASE) as mock:
+        mock.post("/api/show").mock(side_effect=httpx.ConnectError("refused"))
+        client = OllamaClient(BASE)
+        with pytest.raises(OllamaUnreachable):
+            await client.show_model("qwen3:32b")
+
+
+@pytest.mark.asyncio
+async def test_stream_chat_unreachable_raises_friendly_error():
+    with respx.mock(base_url=BASE) as mock:
+        mock.post("/api/chat").mock(side_effect=httpx.ConnectError("refused"))
+        client = OllamaClient(BASE)
+        req = OllamaChatRequest(
+            model="qwen3:32b",
+            messages=[OllamaMessage(role="user", content="hi")],
+            stream=True,
+        )
+        with pytest.raises(OllamaUnreachable):
+            async for _ in client.stream_chat(req):
+                pass
+
+
+@pytest.mark.asyncio
+async def test_read_timeout_raises_friendly_error():
+    with respx.mock(base_url=BASE) as mock:
+        mock.get("/api/tags").mock(side_effect=httpx.ReadTimeout("slow"))
+        client = OllamaClient(BASE)
+        with pytest.raises(OllamaUnreachable):
+            await client.list_models()

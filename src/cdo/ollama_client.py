@@ -28,7 +28,7 @@ class OllamaClient:
                 resp = await c.get("/api/tags")
                 resp.raise_for_status()
                 return resp.json().get("models", [])
-        except httpx.ConnectError as e:
+        except httpx.TransportError as e:
             raise OllamaUnreachable(
                 f"Ollama is not running on {self._base_url} ({e})"
             ) from e
@@ -41,7 +41,7 @@ class OllamaClient:
                 base_url=self._base_url, timeout=self._timeout
             ) as c:
                 resp = await c.post("/api/show", json={"name": tag})
-        except httpx.ConnectError as e:
+        except httpx.TransportError as e:
             raise OllamaUnreachable(
                 f"Ollama is not running on {self._base_url} ({e})"
             ) from e
@@ -73,7 +73,7 @@ class OllamaClient:
                         if not line.strip():
                             continue
                         yield OllamaChatChunk.model_validate(json.loads(line))
-        except httpx.ConnectError as e:
+        except httpx.TransportError as e:
             raise OllamaUnreachable(
                 f"Ollama is not running on {self._base_url} ({e})"
             ) from e
