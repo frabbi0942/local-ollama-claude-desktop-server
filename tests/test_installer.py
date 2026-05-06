@@ -58,3 +58,68 @@ def test_default_paths_point_at_application_support():
     assert paths.base_dir.name == "Claude-3p"
     assert paths.config_file.name == "00000000-0000-4000-8000-000000000114.json"
     assert paths.meta_file.name == "_meta.json"
+
+
+import subprocess
+from unittest.mock import MagicMock, patch
+
+from cdo.installer import (
+    LaunchAgentPaths,
+    write_launch_agent,
+    remove_launch_agent,
+    quit_claude_app,
+    open_claude_app,
+)
+
+
+def test_write_launch_agent_creates_plist(tmp_path: Path):
+    paths = LaunchAgentPaths(base_dir=tmp_path / "LaunchAgents")
+    write_launch_agent(paths, cdo_exec_path="/usr/local/bin/cdo")
+    assert paths.plist_file.exists()
+    content = paths.plist_file.read_text()
+    assert "com.cdo.proxy" in content
+    assert "/usr/local/bin/cdo" in content
+    assert "<string>serve</string>" in content
+
+
+def test_remove_launch_agent_deletes_plist(tmp_path: Path):
+    paths = LaunchAgentPaths(base_dir=tmp_path / "LaunchAgents")
+    write_launch_agent(paths, cdo_exec_path="/usr/local/bin/cdo")
+    assert paths.plist_file.exists()
+    remove_launch_agent(paths)
+    assert not paths.plist_file.exists()
+
+
+def test_remove_launch_agent_idempotent(tmp_path: Path):
+    paths = LaunchAgentPaths(base_dir=tmp_path / "LaunchAgents")
+    remove_launch_agent(paths)  # no-op
+
+
+def test_quit_claude_app_uses_osascript():
+    with patch("cdo.installer.subprocess.run") as run:
+        run.return_value = MagicMock(returncode=0)
+        quit_claude_app()
+    args, kwargs = run.call_args_list[0]
+    assert args[0][0] == "osascript"
+    assert "Claude" in " ".join(args[0])
+
+
+def test_quit_claude_app_falls_back_to_pkill_on_failure():
+    with patch("cdo.installer.subprocess.run") as run:
+        run.side_effect = [
+            subprocess.CalledProcessError(1, "osascript"),  # osascript fails
+            MagicMock(returncode=0),  # pkill succeeds (or no-op)
+        ]
+        quit_claude_app()
+    assert run.call_count == 2
+    assert run.call_args_list[1][0][0][0] == "pkill"
+
+
+def test_open_claude_app_uses_open_dash_a():
+    with patch("cdo.installer.subprocess.run") as run:
+        run.return_value = MagicMock(returncode=0)
+        open_claude_app()
+    args, _ = run.call_args_list[0]
+    assert args[0][0] == "open"
+    assert args[0][1] == "-a"
+    assert args[0][2] == "Claude"

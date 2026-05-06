@@ -53,3 +53,105 @@ def remove_claude3p_config(paths: Claude3pPaths) -> None:
     """Remove the Claude-3p directory entirely. No-op if absent."""
     if paths.base_dir.exists():
         shutil.rmtree(paths.base_dir)
+
+
+import subprocess
+
+_LAUNCH_AGENT_LABEL = "com.cdo.proxy"
+
+
+def _default_launch_agent_dir() -> Path:
+    return Path.home() / "Library" / "LaunchAgents"
+
+
+@dataclass
+class LaunchAgentPaths:
+    base_dir: Path = field(default_factory=_default_launch_agent_dir)
+
+    @property
+    def plist_file(self) -> Path:
+        return self.base_dir / f"{_LAUNCH_AGENT_LABEL}.plist"
+
+
+def write_launch_agent(paths: LaunchAgentPaths, *, cdo_exec_path: str) -> None:
+    """Write a LaunchAgent .plist that runs `cdo serve` at login."""
+    paths.base_dir.mkdir(parents=True, exist_ok=True)
+    log_dir = Path.home() / "Library" / "Logs" / "cdo"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    plist = f"""\
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{_LAUNCH_AGENT_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{cdo_exec_path}</string>
+        <string>serve</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>{log_dir}/cdo.log</string>
+    <key>StandardErrorPath</key>
+    <string>{log_dir}/cdo.err.log</string>
+</dict>
+</plist>
+"""
+    paths.plist_file.write_text(plist)
+
+
+def remove_launch_agent(paths: LaunchAgentPaths) -> None:
+    """Remove the LaunchAgent .plist. No-op if absent."""
+    if paths.plist_file.exists():
+        paths.plist_file.unlink()
+
+
+def load_launch_agent(paths: LaunchAgentPaths) -> None:
+    """Load the LaunchAgent into launchd (starts the proxy now and at login)."""
+    subprocess.run(
+        ["launchctl", "load", "-w", str(paths.plist_file)],
+        check=False,
+    )
+
+
+def unload_launch_agent(paths: LaunchAgentPaths) -> None:
+    """Unload the LaunchAgent from launchd. No-op if not loaded."""
+    if paths.plist_file.exists():
+        subprocess.run(
+            ["launchctl", "unload", "-w", str(paths.plist_file)],
+            check=False,
+        )
+
+
+def quit_claude_app() -> None:
+    """Quit Claude.app via osascript; fall back to pkill on failure."""
+    try:
+        subprocess.run(
+            ["osascript", "-e", 'tell application "Claude" to quit'],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        # Best-effort fallback if Claude isn't running or refuses to quit.
+        subprocess.run(["pkill", "-f", "Claude.app"], check=False)
+
+
+def open_claude_app() -> None:
+    """Open Claude.app via macOS `open -a`."""
+    subprocess.run(["open", "-a", "Claude"], check=False)
+
+
+def run_ollama_launch_config() -> None:
+    """Invoke `ollama launch claude-desktop --config` to point Claude.app at
+    the alternate user-data dir. This is the only piece of the install flow
+    we don't own ourselves; future versions may replace it.
+    """
+    subprocess.run(
+        ["ollama", "launch", "claude-desktop", "--config"],
+        check=False,
+    )
