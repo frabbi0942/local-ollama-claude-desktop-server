@@ -11,6 +11,7 @@ Stateless across calls — each method opens its own httpx client.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 from urllib.parse import quote
@@ -137,3 +138,35 @@ class CdpClient:
             raise CdpError(
                 f"CDP {method} timed out after "
                 f"{self._cfg.ws_timeout}s") from e
+
+    async def get_dom(self, ws_url: str) -> str:
+        """Return the page's outerHTML.
+
+        Sequence: Page.enable (so DOM events are available), then
+        DOM.getDocument (returns root nodeId), then DOM.getOuterHTML
+        on that root.
+        """
+        await self.send_command(ws_url, "Page.enable")
+        doc = await self.send_command(ws_url, "DOM.getDocument")
+        node_id = doc["root"]["nodeId"]
+        result = await self.send_command(
+            ws_url, "DOM.getOuterHTML", {"nodeId": node_id})
+        return result["outerHTML"]
+
+    async def screenshot(self, ws_url: str) -> bytes:
+        """Capture the current viewport as a PNG, return raw bytes."""
+        result = await self.send_command(ws_url, "Page.captureScreenshot")
+        return base64.standard_b64decode(result["data"])
+
+    async def evaluate(self, ws_url: str, expression: str):
+        """Evaluate `expression` in the page's main JS context.
+
+        Uses returnByValue=true so primitives, plain objects, and arrays
+        come back as JSON-deserialized Python values. Functions, DOM
+        nodes, and other non-serializable values return None (their
+        `result.value` is absent).
+        """
+        result = await self.send_command(
+            ws_url, "Runtime.evaluate",
+            {"expression": expression, "returnByValue": True})
+        return result.get("result", {}).get("value")

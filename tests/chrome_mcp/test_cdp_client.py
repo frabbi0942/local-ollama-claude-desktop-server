@@ -300,3 +300,72 @@ async def test_send_command_wraps_malformed_json_as_cdp_error(client):
                new=lambda url, **kw: FakeConnect(BadJsonWs())):
         with pytest.raises(CdpError, match="malformed frame"):
             await client.send_command("ws://x/abc", "Test.method")
+
+
+async def test_get_dom_calls_correct_cdp_sequence(client, monkeypatch):
+    """get_dom should: Page.enable, DOM.getDocument (returns root nodeId),
+    DOM.getOuterHTML (returns the html string)."""
+    captured = []
+
+    async def fake_send(self, ws_url, method, params=None):
+        captured.append((method, params))
+        if method == "Page.enable":
+            return {}
+        if method == "DOM.getDocument":
+            return {"root": {"nodeId": 1}}
+        if method == "DOM.getOuterHTML":
+            assert params == {"nodeId": 1}
+            return {"outerHTML": "<html><body>hi</body></html>"}
+        raise AssertionError(f"unexpected method {method}")
+
+    monkeypatch.setattr(CdpClient, "send_command", fake_send)
+    html = await client.get_dom("ws://x/abc")
+
+    assert html == "<html><body>hi</body></html>"
+    methods = [m for m, _ in captured]
+    assert methods == ["Page.enable", "DOM.getDocument", "DOM.getOuterHTML"]
+
+
+async def test_screenshot_decodes_base64(client, monkeypatch):
+    """screenshot should call Page.captureScreenshot and base64-decode
+    the data field."""
+    async def fake_send(self, ws_url, method, params=None):
+        if method == "Page.captureScreenshot":
+            # b64("hello") = "aGVsbG8="
+            return {"data": "aGVsbG8="}
+        raise AssertionError(f"unexpected method {method}")
+    monkeypatch.setattr(CdpClient, "send_command", fake_send)
+    png = await client.screenshot("ws://x/abc")
+    assert png == b"hello"
+
+
+async def test_evaluate_returns_value_field(client, monkeypatch):
+    """evaluate should call Runtime.evaluate with returnByValue=true and
+    extract result.value from the response."""
+    captured = {}
+    async def fake_send(self, ws_url, method, params=None):
+        captured["method"] = method
+        captured["params"] = params
+        if method == "Runtime.evaluate":
+            return {"result": {"type": "number", "value": 42}}
+        raise AssertionError
+    monkeypatch.setattr(CdpClient, "send_command", fake_send)
+    out = await client.evaluate("ws://x/abc", "1+1")
+    assert out == 42
+    assert captured["method"] == "Runtime.evaluate"
+    assert captured["params"]["expression"] == "1+1"
+    assert captured["params"]["returnByValue"] is True
+
+
+async def test_evaluate_returns_none_for_unserializable(client, monkeypatch):
+    """If Runtime.evaluate returns a non-serializable result (e.g. a
+    function), result.value is missing — we return None, don't crash."""
+    async def fake_send(self, ws_url, method, params=None):
+        if method == "Runtime.evaluate":
+            # Function objects come back as {"type":"function","className":"Function"}
+            # — no `value`.
+            return {"result": {"type": "function", "className": "Function"}}
+        raise AssertionError
+    monkeypatch.setattr(CdpClient, "send_command", fake_send)
+    out = await client.evaluate("ws://x/abc", "(()=>{})")
+    assert out is None
