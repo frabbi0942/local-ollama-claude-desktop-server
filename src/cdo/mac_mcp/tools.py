@@ -1,0 +1,112 @@
+"""Safe-mode macOS automation tools.
+
+Rule: every tool here either reads-only OR has a fixed,
+non-data-bearing effect (notification, app activation, URL open,
+TTS). No tool takes a file path. No tool runs arbitrary AppleScript
+or shell commands.
+
+Tools that would require accepting code or file paths from the model
+(mac_run_applescript, mac_send_keys, mac_close_app) are intentionally
+excluded from safe mode and live behind CDO_MAC_MCP_DANGER_MODE in
+a future task.
+"""
+
+from __future__ import annotations
+
+from cdo.mac_mcp.runner import run_subprocess
+from cdo.mac_mcp.server import mcp
+
+
+def _applescript_escape(s: str) -> str:
+    """Escape a string for safe interpolation into an AppleScript literal.
+
+    AppleScript strings are double-quoted; escape backslashes first,
+    then double quotes. Newlines are allowed inside quoted strings, so
+    we leave them as-is.
+    """
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+
+
+@mcp.tool()
+async def mac_clipboard_read() -> str:
+    """Return the current clipboard text content (UTF-8, may be empty)."""
+    try:
+        return run_subprocess(["pbpaste"])
+    except RuntimeError as e:
+        return f"clipboard read failed: {e}"
+
+
+@mcp.tool()
+async def mac_clipboard_write(text: str) -> str:
+    """Write `text` to the clipboard, replacing its current content.
+
+    Returns a confirmation with the byte length written."""
+    try:
+        run_subprocess(["pbcopy"], input_text=text)
+        return f"wrote {len(text)} chars to clipboard"
+    except RuntimeError as e:
+        return f"clipboard write failed: {e}"
+
+
+@mcp.tool()
+async def mac_notification(
+    title: str, message: str, subtitle: str | None = None,
+) -> str:
+    """Display a macOS Notification Center banner.
+
+    Args:
+        title: Notification title (top line).
+        message: Body text.
+        subtitle: Optional subtitle (between title and body).
+    """
+    safe_title = _applescript_escape(title)
+    safe_message = _applescript_escape(message)
+    if subtitle is not None:
+        safe_subtitle = _applescript_escape(subtitle)
+        script = (
+            f'display notification "{safe_message}" '
+            f'with title "{safe_title}" subtitle "{safe_subtitle}"'
+        )
+    else:
+        script = (
+            f'display notification "{safe_message}" '
+            f'with title "{safe_title}"'
+        )
+    try:
+        run_subprocess(["osascript", "-e", script])
+        return "notification posted"
+    except RuntimeError as e:
+        return f"notification failed: {e}"
+
+
+@mcp.tool()
+async def mac_open_app(app_name: str) -> str:
+    """Open or focus a macOS application by name (e.g. 'Safari', 'Finder').
+
+    Equivalent to clicking the app's Dock icon. Does not pass any
+    arguments to the app — it just activates it.
+    """
+    safe = _applescript_escape(app_name)
+    script = f'tell application "{safe}" to activate'
+    try:
+        run_subprocess(["osascript", "-e", script])
+        return f"activated {app_name}"
+    except RuntimeError as e:
+        return f"open_app failed: {e}"
+
+
+@mcp.tool()
+async def mac_open_url(url: str) -> str:
+    """Open a URL in the default browser.
+
+    Only http:// and https:// URLs are accepted. Other schemes
+    (file://, ssh://, x-apple-*, etc.) could trigger app launches we
+    don't expose in safe mode and are rejected.
+    """
+    if not (url.startswith("http://") or url.startswith("https://")):
+        return f"url scheme rejected (only http/https allowed): {url}"
+    try:
+        run_subprocess(["open", url])
+        return f"opened {url}"
+    except RuntimeError as e:
+        return f"open_url failed: {e}"
