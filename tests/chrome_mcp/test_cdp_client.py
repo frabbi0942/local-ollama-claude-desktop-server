@@ -120,3 +120,135 @@ async def test_close_tab_wraps_5xx_as_cdp_error(client):
         return_value=Response(500, text="boom"))
     with pytest.raises(CdpError, match="close_tab"):
         await client.close_tab("abcd1234")
+
+
+import json as _json
+from unittest.mock import AsyncMock, patch
+
+
+async def test_send_command_round_trip(client):
+    """send_command should connect to ws_url, send a CDP frame with id=1,
+    method, and params, then return the matching `result` field."""
+    sent = []
+
+    class FakeWs:
+        async def send(self, msg):
+            sent.append(msg)
+        async def __aiter__(self):
+            yield _json.dumps({"id": 1, "result": {"frameId": "F1"}})
+
+    class FakeConnect:
+        def __init__(self, ws): self._ws = ws
+        async def __aenter__(self): return self._ws
+        async def __aexit__(self, *a): return None
+
+    fake_ws = FakeWs()
+
+    def fake_connect(url, **kwargs):
+        return FakeConnect(fake_ws)
+
+    with patch("cdo.chrome_mcp.cdp_client.websockets.connect", new=fake_connect):
+        result = await client.send_command(
+            "ws://localhost:9222/devtools/page/abc",
+            "Page.navigate",
+            {"url": "https://example.com"},
+        )
+
+    assert result == {"frameId": "F1"}
+    payload = _json.loads(sent[0])
+    assert payload["method"] == "Page.navigate"
+    assert payload["params"] == {"url": "https://example.com"}
+    assert payload["id"] == 1
+
+
+async def test_send_command_default_empty_params(client):
+    sent = []
+
+    class FakeWs:
+        async def send(self, msg): sent.append(msg)
+        async def __aiter__(self): yield _json.dumps({"id": 1, "result": {}})
+
+    class FakeConnect:
+        def __init__(self, ws): self._ws = ws
+        async def __aenter__(self): return self._ws
+        async def __aexit__(self, *a): return None
+
+    with patch("cdo.chrome_mcp.cdp_client.websockets.connect",
+               new=lambda url, **kw: FakeConnect(FakeWs())):
+        await client.send_command("ws://x/abc", "Page.enable")
+
+    payload = _json.loads(sent[0])
+    assert payload["params"] == {}
+
+
+async def test_send_command_skips_unrelated_events(client):
+    """CDP can stream events with no `id` field over the same socket
+    (e.g. Page.frameNavigated). send_command must skip those and wait
+    for the response with the matching id."""
+
+    class FakeWs:
+        async def send(self, msg): pass
+        async def __aiter__(self):
+            # Unrelated event first
+            yield _json.dumps(
+                {"method": "Page.frameNavigated", "params": {"frame": {}}})
+            # Wrong id (shouldn't normally happen but be defensive)
+            yield _json.dumps({"id": 99, "result": {"wrong": True}})
+            # Correct response
+            yield _json.dumps({"id": 1, "result": {"answer": 42}})
+
+    class FakeConnect:
+        def __init__(self, ws): self._ws = ws
+        async def __aenter__(self): return self._ws
+        async def __aexit__(self, *a): return None
+
+    with patch("cdo.chrome_mcp.cdp_client.websockets.connect",
+               new=lambda url, **kw: FakeConnect(FakeWs())):
+        result = await client.send_command("ws://x/abc", "Test.method")
+
+    assert result == {"answer": 42}
+
+
+async def test_send_command_raises_cdp_error_on_error_field(client):
+    """CDP error responses are {id, error: {code, message}}. We surface
+    these as CdpError, not silent empty-result returns."""
+    from cdo.chrome_mcp.cdp_client import CdpError
+
+    class FakeWs:
+        async def send(self, msg): pass
+        async def __aiter__(self):
+            yield _json.dumps({
+                "id": 1,
+                "error": {"code": -32000, "message": "Cannot navigate to invalid URL"},
+            })
+
+    class FakeConnect:
+        def __init__(self, ws): self._ws = ws
+        async def __aenter__(self): return self._ws
+        async def __aexit__(self, *a): return None
+
+    with patch("cdo.chrome_mcp.cdp_client.websockets.connect",
+               new=lambda url, **kw: FakeConnect(FakeWs())):
+        with pytest.raises(CdpError, match="Cannot navigate"):
+            await client.send_command("ws://x/abc", "Page.navigate",
+                                       {"url": "javascript:bad"})
+
+
+async def test_send_command_raises_if_socket_closes_without_response(client):
+    from cdo.chrome_mcp.cdp_client import CdpError
+
+    class FakeWs:
+        async def send(self, msg): pass
+        async def __aiter__(self):
+            return  # immediate close, no messages
+            yield  # unreachable, makes this an async generator
+
+    class FakeConnect:
+        def __init__(self, ws): self._ws = ws
+        async def __aenter__(self): return self._ws
+        async def __aexit__(self, *a): return None
+
+    with patch("cdo.chrome_mcp.cdp_client.websockets.connect",
+               new=lambda url, **kw: FakeConnect(FakeWs())):
+        with pytest.raises(CdpError, match="closed"):
+            await client.send_command("ws://x/abc", "Test.method")

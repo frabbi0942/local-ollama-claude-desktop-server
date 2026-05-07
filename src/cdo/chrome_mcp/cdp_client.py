@@ -10,10 +10,12 @@ Stateless across calls — each method opens its own httpx client.
 
 from __future__ import annotations
 
+import json
 import re
 from urllib.parse import quote
 
 import httpx
+import websockets
 
 from cdo.chrome_mcp.config import ChromeConfig
 
@@ -75,3 +77,36 @@ class CdpClient:
                 r.raise_for_status()
             except httpx.HTTPStatusError as e:
                 raise CdpError(f"close_tab({tab_id!r}) failed: {e}") from e
+
+    async def send_command(
+        self, ws_url: str, method: str, params: dict | None = None,
+    ) -> dict:
+        """Open a websocket to a CDP target, send one method call,
+        return its `result` field.
+
+        CDP wire format:
+          - client → server:  {id: int, method: str, params: dict}
+          - server → client:  {id: int, result: dict}  on success
+                          OR  {id: int, error: {code, message}}  on failure
+                          OR  {method, params}  for unrelated events
+
+        We use a fixed id=1 since each call opens a fresh socket. Events
+        without a matching id are skipped. If the socket closes without
+        a response, CdpError is raised.
+        """
+        params = params or {}
+        async with websockets.connect(ws_url, max_size=10 * 1024 * 1024) as ws:
+            await ws.send(json.dumps(
+                {"id": 1, "method": method, "params": params}))
+            async for raw in ws:
+                msg = json.loads(raw)
+                if msg.get("id") != 1:
+                    continue
+                if "error" in msg:
+                    err = msg["error"]
+                    raise CdpError(
+                        f"CDP {method} failed: "
+                        f"{err.get('message', err)} (code={err.get('code')})")
+                return msg.get("result", {})
+        raise CdpError(
+            f"CDP socket closed before response to {method}")
