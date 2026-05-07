@@ -86,3 +86,25 @@ async def test_api_key_sent_as_bearer_token():
         await client.health()
         auth = route.calls.last.request.headers.get("authorization", "")
         assert auth == "Bearer secret-token"
+
+
+@pytest.mark.asyncio
+async def test_close_tab_swallows_transport_error():
+    """Regression: close_tab must not raise when camofox is unreachable —
+    callers wrap it in try/finally and a raise here would mask the
+    original exception."""
+    with respx.mock(base_url=BASE) as mock:
+        mock.delete("/tabs/tab-abc").mock(side_effect=httpx.ConnectError("x"))
+        # Must not raise.
+        await _client().close_tab("tab-abc")
+
+
+@pytest.mark.asyncio
+async def test_open_tab_raises_when_response_missing_tab_id():
+    """Regression: a 200 with unexpected body shape used to return an
+    empty string, causing later /tabs//snapshot calls to 404 mysteriously.
+    Now raises CamofoxError immediately."""
+    with respx.mock(base_url=BASE) as mock:
+        mock.post("/tabs/open").respond(200, json={"unexpected": "shape"})
+        with pytest.raises(CamofoxError, match="missing tabId"):
+            await _client().open_tab("https://example.com")

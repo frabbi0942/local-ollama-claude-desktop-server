@@ -50,7 +50,12 @@ class CamofoxClient:
                 f"open_tab failed: {resp.status_code} {resp.text[:200]}"
             )
         data = resp.json()
-        return data.get("tabId") or data.get("id") or ""
+        tab_id = data.get("tabId") or data.get("id")
+        if not tab_id:
+            raise CamofoxError(
+                f"open_tab: response missing tabId/id: {data}"
+            )
+        return tab_id
 
     async def snapshot(self, tab_id: str) -> str:
         """Get the accessibility-tree snapshot of the tab as text."""
@@ -87,12 +92,16 @@ class CamofoxClient:
         return resp.content
 
     async def close_tab(self, tab_id: str) -> None:
-        """Close a tab. Best-effort: errors are logged but not raised."""
-        async with httpx.AsyncClient(
-            base_url=self._cfg.base_url, timeout=self._timeout
-        ) as c:
-            await c.delete(
-                f"/tabs/{tab_id}",
-                params={"userId": self._cfg.user_id},
-                headers=self._headers(),
-            )
+        """Close a tab. Best-effort: errors are swallowed so callers
+        can use try/finally without losing the original exception."""
+        try:
+            async with httpx.AsyncClient(
+                base_url=self._cfg.base_url, timeout=self._timeout
+            ) as c:
+                await c.delete(
+                    f"/tabs/{tab_id}",
+                    params={"userId": self._cfg.user_id},
+                    headers=self._headers(),
+                )
+        except httpx.TransportError:
+            pass  # camofox is down — caller has bigger problems
