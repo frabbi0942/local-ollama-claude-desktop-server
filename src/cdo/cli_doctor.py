@@ -63,6 +63,22 @@ async def _run_async(cfg: Config) -> int:
             )
             failures += 1
 
+    # 4. Claude-3p profile bootstrap state — informational only.
+    # Not having it bootstrapped isn't a failure (proxy works fine without
+    # Claude.app), but flagging it surfaces "why isn't `cdo launch` working?"
+    # before the user runs it.
+    from cdo.installer import Claude3pPaths, is_claude3p_bootstrapped
+
+    paths = Claude3pPaths()
+    if is_claude3p_bootstrapped(paths):
+        click.echo(f"✓ Claude-3p profile bootstrapped at {paths.base_dir}")
+    else:
+        click.echo(
+            f"ℹ Claude-3p profile not bootstrapped. "
+            f"Run `cdo install --launch` to set it up "
+            f"(needs OLLAMA_API_KEY one time)."
+        )
+
     if failures == 0:
         click.echo("\nAll checks passed.")
     else:

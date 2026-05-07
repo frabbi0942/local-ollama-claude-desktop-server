@@ -352,3 +352,59 @@ def test_launch_command_errors_when_profile_not_bootstrapped(tmp_path, monkeypat
     assert result.exit_code != 0
     assert "not bootstrapped" in result.output
     assert "cdo install --launch" in result.output
+
+
+def test_doctor_reports_3p_profile_bootstrapped(tmp_path, monkeypatch):
+    """When Claude-3p has been bootstrapped, doctor confirms it (✓)."""
+    from cdo.config import Config
+    from cdo.installer import Claude3pPaths as RealPaths
+    base = tmp_path / "Claude-3p"
+    base.mkdir(parents=True)
+    (base / "Local State").write_text("{}")
+    fixed = RealPaths(base_dir=base)
+
+    cfg = Config()
+    cfg.aliases = {"claude-opus-4-7": "qwen3:32b"}
+
+    # Patch the source module — cli_doctor does a function-local import.
+    monkeypatch.setattr("cdo.installer.Claude3pPaths", lambda: fixed)
+
+    runner = CliRunner()
+    with respx.mock(base_url=cfg.ollama.base_url) as mock:
+        mock.get("/api/tags").respond(200, json={"models": [{"name": "qwen3:32b"}]})
+        import cdo.cli_doctor as cli_doctor
+        original = cli_doctor.load_config
+        cli_doctor.load_config = lambda: cfg
+        try:
+            result = runner.invoke(main, ["doctor"])
+        finally:
+            cli_doctor.load_config = original
+    assert result.exit_code == 0
+    assert "Claude-3p profile bootstrapped" in result.output
+
+
+def test_doctor_warns_when_3p_profile_not_bootstrapped(tmp_path, monkeypatch):
+    """When Claude-3p is missing, doctor warns (ℹ) but still succeeds —
+    bootstrap is optional state, not a failure."""
+    from cdo.config import Config
+    from cdo.installer import Claude3pPaths as RealPaths
+    base = tmp_path / "Claude-3p"  # missing
+    fixed = RealPaths(base_dir=base)
+
+    cfg = Config()
+    monkeypatch.setattr("cdo.installer.Claude3pPaths", lambda: fixed)
+
+    runner = CliRunner()
+    with respx.mock(base_url=cfg.ollama.base_url) as mock:
+        mock.get("/api/tags").respond(200, json={"models": [{"name": "qwen3:32b"}]})
+        import cdo.cli_doctor as cli_doctor
+        original = cli_doctor.load_config
+        cli_doctor.load_config = lambda: cfg
+        try:
+            result = runner.invoke(main, ["doctor"])
+        finally:
+            cli_doctor.load_config = original
+    # Bootstrap missing is a notice, not a failure — exit code still 0.
+    assert result.exit_code == 0
+    assert "not bootstrapped" in result.output
+    assert "cdo install --launch" in result.output
