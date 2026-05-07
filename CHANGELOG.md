@@ -2,6 +2,31 @@
 
 All notable changes to `cdo` are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [SemVer](https://semver.org/) (currently in `0.x` alpha territory, so minor-version bumps may break compatibility).
 
+## v0.3.0a0 — 2026-05-07
+
+### Added
+
+- **`cdo-chrome-mcp`** — new MCP server bridging the user's real Chrome via Chrome DevTools Protocol (`localhost:9222`). Runs as SSE on port `9379`. Seven tools registered with Claude Desktop: `chrome_navigate`, `chrome_get_dom`, `chrome_screenshot`, `chrome_evaluate`, `chrome_list_tabs`, `chrome_open_tab`, `chrome_close_tab`. Requires Chrome started with `--remote-debugging-port=9222`. Internally uses pure `httpx` + `websockets` — no `pychrome` or other CDP wrapper deps.
+- **`cdo-mac-mcp`** — new MCP server for macOS automation via `osascript` / `pbcopy` / `pbpaste` / `open` / `say` / `pmset` / `system_profiler`. Runs as SSE on port `9380`. **Safe-mode by default**: ten read-only or fixed-effect tools (`mac_clipboard_read/write`, `mac_notification`, `mac_open_app`, `mac_open_url`, `mac_list_running_apps`, `mac_get_frontmost_app`, `mac_say`, `mac_battery_status`, `mac_screen_info`). Arbitrary-AppleScript tools and keystroke injection are deliberately not exposed in safe mode (gated by `CDO_MAC_MCP_DANGER_MODE=1` for future opt-in).
+- **AppleScript escaping** in `mac_mcp` — all user-controlled strings pass through a `_applescript_escape` helper that strips newlines and escapes backslashes + quotes before interpolating into AppleScript literals.
+- **`mac_open_url` host validation** — only `http(s)` URLs against non-loopback / non-link-local hosts are accepted. Blocks `localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, and `169.254.0.0/16` (cloud IMDS range) to prevent prompt-injected models from opening browser tabs at internal services.
+- **`tab_id` validation** in `cdo-chrome-mcp` — `chrome_close_tab(tab_id)` validates against `^[A-Za-z0-9_-]+$` before path interpolation, blocking path-traversal attempts like `../json/new?...`.
+- **`CdpError`** — domain exception for Chrome DevTools failures, mirroring `CamofoxError` in `cdo-web-mcp`. Wraps `httpx.HTTPStatusError`, `json.JSONDecodeError`, and websocket timeouts so callers see a structured error instead of raw HTTP/JSON tracebacks.
+- **`CDO_CHROME_MCP_WS_TIMEOUT`** (default `30s`) — bounds CDP command response time. Without this, a hung Chrome renderer would block MCP tools indefinitely.
+- **`installer.ChromeMcpLaunchAgentPaths`** + **`MacMcpLaunchAgentPaths`** — same `write/remove/load/unload` quartet as `WebMcpLaunchAgentPaths`. Plist labels: `com.cdo.chrome-mcp` and `com.cdo.mac-mcp`. Both run via launchd as long-lived SSE servers.
+- **`cdo install`** now writes 3 entries to `managedMcpServers` (cdo-web, cdo-chrome, cdo-mac) and installs 4 LaunchAgents (proxy + 3 MCP servers).
+- **`cdo restore`** symmetrically unloads + removes all 4 LaunchAgents.
+- **`cdo doctor`** health-checks ports 9378 / 9379 / 9380 (MCP SSE endpoints) and 9222 (Chrome CDP). MCP/CDP failures are informational — they don't block doctor exit code.
+
+### Changed
+
+- `pyproject.toml` adds `websockets>=12.0` runtime dep (used by the CDP client) and two new console scripts: `cdo-chrome-mcp`, `cdo-mac-mcp` (joining the existing `cdo`, `cdo-web-mcp`).
+- README architecture diagram now shows 5 local services (Claude Desktop, cdo proxy, cdo-web-mcp, cdo-chrome-mcp, cdo-mac-mcp) instead of 3.
+
+### Architecture note
+
+Adding two new MCP servers cost ~one installer-helper file and one plist template each. The `managedMcpServers` array discovered in v0.2.0 absorbed the registration cost cleanly — the plumbing pattern from `cdo-web-mcp` is now stamped out exactly twice, with only labels / ports / env-var names differing. Any future MCP server (e.g. `cdo-files-mcp`, `cdo-ical-mcp`) follows the same pattern.
+
 ## v0.2.1a0 — 2026-05-07
 
 ### Fixed

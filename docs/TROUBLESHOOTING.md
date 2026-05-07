@@ -238,10 +238,56 @@ Restart the proxy (`pkill cdo`), reproduce the failing request from Claude, then
 
 ---
 
+## "chrome_navigate fails: Chrome is not reachable on :9222"
+
+`cdo-chrome-mcp` requires Chrome started with the DevTools Protocol enabled.
+Quit Chrome completely, then:
+
+```bash
+open -na 'Google Chrome' --args --remote-debugging-port=9222
+```
+
+`-n` opens a new instance — running Chrome **cannot** be retrofitted with the flag, you have to relaunch. Verify:
+
+```bash
+curl -s http://localhost:9222/json/version
+# should print {"Browser": "Chrome/...", "webSocketDebuggerUrl": "..."}
+```
+
+To make it permanent, alias the launch in your shell rc:
+
+```bash
+alias chrome='open -na "Google Chrome" --args --remote-debugging-port=9222'
+```
+
+Or wrap it in your own LaunchAgent if you want Chrome always-on with the flag.
+
+## "mac_open_url returned 'url scheme rejected' or 'url rejected'"
+
+In safe mode, `cdo-mac-mcp`'s `mac_open_url` only accepts `http://` and `https://` URLs against **public** hostnames. These return rejected:
+
+- `file:///etc/passwd` — non-http(s) scheme
+- `http://localhost:11434/...` — loopback
+- `http://127.0.0.1/...` and the full `127.0.0.0/8` range
+- `http://[::1]/` — IPv6 loopback
+- `http://169.254.169.254/...` — link-local / cloud IMDS
+
+This is deliberate: a prompt-injected model could otherwise open browser tabs at internal services and leak credentials. To override, set `CDO_MAC_MCP_DANGER_MODE=1` in `~/Library/LaunchAgents/com.cdo.mac-mcp.plist` and reload — but understand you're now exposing arbitrary `open` calls to the model.
+
+## "cdo-mac-mcp tools fail with TCC permission errors"
+
+Some macOS automation requires Accessibility / Automation permissions. The first time `cdo-mac-mcp` runs `osascript` against `System Events`, macOS shows a TCC dialog. If the LaunchAgent runs with no foreground UI to surface that dialog, the tool will time out (10s default).
+
+Recovery:
+1. Run `osascript -e 'tell application "System Events" to get name of every process'` once in Terminal — accept the prompt.
+2. Then `launchctl kickstart -k gui/$(id -u)/com.cdo.mac-mcp` to restart the agent.
+
+Subsequent calls work without prompting.
+
 ## "I want to start fresh"
 
 ```bash
-cdo restore                 # remove Claude-3p, both LaunchAgents
+cdo restore                 # remove Claude-3p, all 4 LaunchAgents
 ollama launch claude-desktop --restore   # reset Claude.app to default profile
 rm -rf ~/.config/cdo        # remove user config
 ```

@@ -3,13 +3,15 @@
 > **Open-source replacement for Ollama's gated cloud-only `ollama launch claude-desktop` feature.** Run Claude Desktop (including Cowork, with real web search) entirely on your local Ollama models.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Status: v0.2.1 alpha](https://img.shields.io/badge/Status-v0.2.1_alpha-orange)
-![Tests: 178 passing](https://img.shields.io/badge/Tests-178_passing-brightgreen)
+![Status: v0.3.0 alpha](https://img.shields.io/badge/Status-v0.3.0_alpha-orange)
+![Tests: 278 passing](https://img.shields.io/badge/Tests-278_passing-brightgreen)
 
 ## What you get
 
 - **Full Claude Desktop UX** — chat, Cowork agent sessions, tool calling, vision, PDF documents — all routing inference to your local Ollama models instead of Anthropic's cloud.
 - **Real web search inside Cowork**, powered by [camofox-browser](https://github.com/jo-inc/camofox-browser) (a fingerprint-spoofed Firefox built for AI agents). Not an LLM hallucination of search results — actual DuckDuckGo HTML scraped through a real browser.
+- **Real Chrome control** via Chrome DevTools Protocol — `chrome_navigate`, `chrome_screenshot`, `chrome_evaluate` against your actual Chrome (logged-in sessions, real cookies). Start Chrome once with `--remote-debugging-port=9222`.
+- **macOS automation (safe mode)** — clipboard, notifications, open app/URL, list running apps, frontmost app, text-to-speech, battery + screen info. No file paths, no arbitrary AppleScript — those are gated behind a future danger-mode flag.
 - **One-command install** on macOS: `cdo install --launch`.
 - **Fully offline after first-run bootstrap** — only the initial `ollama launch claude-desktop` step needs an Ollama account. Every subsequent restart works without internet.
 
@@ -21,19 +23,25 @@ This project does what Ollama Cloud does, but locally and freely:
 
 ```
 Claude Desktop (3P mode)
-   ├──Anthropic API──► cdo proxy (port 4000)
+   ├──Anthropic API──► cdo proxy (:4000)
    │                     │
    │                     └──Ollama API──► your local Ollama models
-   │                                       (qwen3, gemma3, llama3.x, etc.)
+   │                                       (qwen3, gemma3, llama3.x, …)
    │
-   └──MCP/SSE──► cdo-web-mcp (port 9378)
-                     │
-                     └──HTTP──► camofox-browser (port 9377)
-                                  │
-                                  └──Firefox──► real internet
+   ├──MCP/SSE──► cdo-web-mcp (:9378) ──HTTP──► camofox-browser (:9377)
+   │                                              │
+   │                                              └──Firefox──► real internet
+   │
+   ├──MCP/SSE──► cdo-chrome-mcp (:9379) ──CDP──► Chrome (:9222)
+   │                                              │
+   │                                              └──your real browser session
+   │
+   └──MCP/SSE──► cdo-mac-mcp (:9380) ──subprocess──► osascript / pbcopy / open
+                                                       │
+                                                       └──macOS automation (safe mode)
 ```
 
-Three local servers running side by side, no telemetry to Anthropic for inference, no Ollama Cloud subscription, no Anthropic API key burn.
+Five local services running side by side, no telemetry to Anthropic for inference, no Ollama Cloud subscription, no Anthropic API key burn.
 
 ## Quick start
 
@@ -104,6 +112,9 @@ Removes the Claude-3p profile, unloads both LaunchAgents, reopens Claude in defa
 | Web search (Cowork) | ✅ | Via cdo-web-mcp + camofox-browser |
 | Page fetch (Cowork) | ✅ | Accessibility snapshot |
 | Page screenshot (Cowork) | ✅ | Base64 data URL |
+| Chrome control (CDP) | ✅ | Start Chrome with `--remote-debugging-port=9222`; 7 tools |
+| macOS automation | ✅ | Safe-mode allowlist (10 tools); no file paths, no arbitrary AppleScript |
+| Arbitrary AppleScript / keystroke injection | ❌ | Gated by `CDO_MAC_MCP_DANGER_MODE=1` (not yet exposed) |
 | Auto-detect new vision/tool models | ✅ | `families.vision` / `families.tools` config |
 
 ## CLI reference
@@ -118,8 +129,23 @@ cdo models              # list configured aliases → ollama tags
 cdo logs / -f           # tail proxy log
 cdo config show         # print effective config
 cdo --version           # version info
-cdo-web-mcp             # the SSE web-tools server (LaunchAgent runs this)
+cdo-web-mcp             # camofox-backed web tools (LaunchAgent runs this)
+cdo-chrome-mcp          # CDP-backed Chrome tools  (LaunchAgent runs this)
+cdo-mac-mcp             # osascript-backed macOS tools (LaunchAgent runs this)
 ```
+
+## Available tools
+
+The three MCP servers expose **20+ tools** to Claude Desktop:
+
+**`cdo-web-mcp`** (camofox / DuckDuckGo)
+: `web_search`, `fetch_page`, `screenshot`
+
+**`cdo-chrome-mcp`** (your real Chrome via CDP — start with `--remote-debugging-port=9222`)
+: `chrome_navigate`, `chrome_get_dom`, `chrome_screenshot`, `chrome_evaluate`, `chrome_list_tabs`, `chrome_open_tab`, `chrome_close_tab`
+
+**`cdo-mac-mcp`** (osascript / pbcopy / open / say / pmset / system_profiler — safe-mode allowlist)
+: `mac_clipboard_read`, `mac_clipboard_write`, `mac_notification`, `mac_open_app`, `mac_open_url` (http(s) only, no loopback / link-local), `mac_list_running_apps`, `mac_get_frontmost_app`, `mac_say`, `mac_battery_status`, `mac_screen_info`
 
 ## Configuration
 

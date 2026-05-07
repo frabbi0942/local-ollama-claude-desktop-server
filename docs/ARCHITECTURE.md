@@ -5,65 +5,69 @@ How the pieces fit together.
 ## Component overview
 
 ```
-┌──────────────────────────────────────────────────────────────────────┐
-│                     Claude Desktop (3P mode)                          │
-│                  --user-data-dir=Claude-3p/                           │
-│                                                                       │
-│   Reads:  Claude-3p/configLibrary/_meta.json   { appliedId: ... }    │
-│           Claude-3p/configLibrary/<UUID>.json  enterprise config     │
-└──────────────────┬─────────────────────────┬─────────────────────────┘
-                   │                          │
-                   │ Anthropic Messages API   │ MCP-over-SSE
-                   │ (POST /v1/messages,      │ (GET /sse,
-                   │  GET /v1/models)         │  POST /messages/?session_id=…)
-                   ▼                          ▼
-        ┌────────────────────┐      ┌─────────────────────┐
-        │  cdo (proxy)       │      │  cdo-web-mcp        │
-        │  127.0.0.1:4000    │      │  127.0.0.1:9378/sse │
-        │                    │      │                     │
-        │  - alias resolve   │      │  Tools:             │
-        │  - tool translate  │      │   - web_search      │
-        │  - sanitizer       │      │   - fetch_page      │
-        │  - SSE framing     │      │   - screenshot      │
-        └─────────┬──────────┘      └──────────┬──────────┘
-                  │                             │
-                  │ Ollama /api/chat            │ HTTP REST
-                  │ (streaming JSON-line)       │
-                  ▼                             ▼
-        ┌────────────────────┐      ┌─────────────────────┐
-        │  Ollama            │      │  camofox-browser    │
-        │  127.0.0.1:11434   │      │  127.0.0.1:9377     │
-        │                    │      │                     │
-        │  Local models:     │      │  Tabs API:          │
-        │   qwen3:32b        │      │   /tabs/open        │
-        │   gemma3:12b       │      │   /tabs/{id}/...    │
-        │   llama3.x         │      │   ↓                 │
-        │   ...              │      │   Camoufox Firefox  │
-        └────────────────────┘      │   ↓                 │
-                                    │   Real internet     │
-                                    └─────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────┐
+│                          Claude Desktop (3P mode)                           │
+│                       --user-data-dir=Claude-3p/                            │
+│                                                                             │
+│   Reads:  Claude-3p/configLibrary/_meta.json     { appliedId: ... }        │
+│           Claude-3p/configLibrary/<UUID>.json    enterprise config          │
+│             ├── inferenceProvider: "gateway"                                │
+│             ├── inferenceGatewayBaseUrl: http://127.0.0.1:4000              │
+│             └── managedMcpServers: [cdo-web, cdo-chrome, cdo-mac]           │
+└──────┬──────────────┬──────────────────┬──────────────────┬─────────────────┘
+       │              │                  │                  │
+       │ Anthropic    │ MCP/SSE          │ MCP/SSE          │ MCP/SSE
+       │ Messages API │ (web tools)      │ (Chrome control) │ (macOS automation)
+       ▼              ▼                  ▼                  ▼
+   ┌──────────┐  ┌──────────────┐  ┌─────────────────┐  ┌─────────────────┐
+   │ cdo      │  │ cdo-web-mcp  │  │ cdo-chrome-mcp  │  │ cdo-mac-mcp     │
+   │ proxy    │  │ :9378/sse    │  │ :9379/sse       │  │ :9380/sse       │
+   │ :4000    │  │              │  │                 │  │ (safe mode)     │
+   │          │  │ • web_search │  │ • chrome_navi…  │  │ • mac_clipboard │
+   │ • alias  │  │ • fetch_page │  │ • chrome_dom    │  │ • mac_notif…    │
+   │ • trans- │  │ • screenshot │  │ • chrome_eval   │  │ • mac_open_app  │
+   │   late   │  │              │  │ • chrome_screen…│  │ • mac_open_url  │
+   │ • SSE    │  │              │  │ • chrome_list…  │  │ • mac_say       │
+   │   framing│  │              │  │ • chrome_open…  │  │ • mac_battery   │
+   └────┬─────┘  └──────┬───────┘  │ • chrome_close… │  │ • mac_screen    │
+        │               │           └────────┬────────┘  │ • mac_list_apps │
+        │ /api/chat     │ HTTP                │ CDP       │ • mac_frontmost│
+        ▼               ▼                     ▼           └────────┬────────┘
+  ┌──────────┐    ┌──────────────┐   ┌──────────────────┐          │
+  │ Ollama   │    │ camofox      │   │ Chrome           │          ▼
+  │ :11434   │    │ :9377        │   │ :9222 (DevTools) │   subprocess:
+  │          │    │              │   │                  │   osascript
+  │ qwen3:…  │    │ Camoufox     │   │ user's real      │   pbcopy/pbpaste
+  │ gemma3:… │    │ Firefox      │   │ browser session  │   open / say
+  │ llama:…  │    │ → internet   │   │ → internet       │   pmset
+  └──────────┘    └──────────────┘   └──────────────────┘   system_profiler
 ```
 
-Three local services (cdo proxy, cdo-web-mcp, camofox), two LaunchAgents (cdo proxy + cdo-web-mcp), one external Firefox process spawned by camofox.
+Five local services (cdo proxy + 3 MCP servers + camofox), four LaunchAgents (proxy + web-mcp + chrome-mcp + mac-mcp), one external Firefox process spawned by camofox, plus the user-managed Chrome with `--remote-debugging-port=9222`.
 
 ## Process model
 
-After `cdo install --launch`, four launchd-managed processes run:
+After `cdo install --launch`, five launchd-managed and external processes run:
 
 | Process              | Owner    | Listens on   | Purpose                              |
 |----------------------|----------|--------------|--------------------------------------|
-| `cdo serve`          | LaunchAgent `com.cdo.proxy`     | 127.0.0.1:4000 | FastAPI + httpx Anthropic↔Ollama proxy |
-| `cdo-web-mcp`        | LaunchAgent `com.cdo.web-mcp`   | 127.0.0.1:9378 | FastMCP SSE server, tool dispatcher  |
+| `cdo serve`          | LaunchAgent `com.cdo.proxy`        | 127.0.0.1:4000 | FastAPI + httpx Anthropic↔Ollama proxy |
+| `cdo-web-mcp`        | LaunchAgent `com.cdo.web-mcp`      | 127.0.0.1:9378 | FastMCP SSE server, web tools (camofox) |
+| `cdo-chrome-mcp`     | LaunchAgent `com.cdo.chrome-mcp`   | 127.0.0.1:9379 | FastMCP SSE server, Chrome tools (CDP)  |
+| `cdo-mac-mcp`        | LaunchAgent `com.cdo.mac-mcp`      | 127.0.0.1:9380 | FastMCP SSE server, macOS tools (osascript) |
 | Ollama               | (external — `ollama serve` or menu-bar app) | 127.0.0.1:11434 | Local model runtime               |
 | camofox-browser      | (external — `npm start` from camofox repo)  | 127.0.0.1:9377 | Anti-detect Firefox                  |
+| Chrome               | (user-launched — `--remote-debugging-port=9222`) | 127.0.0.1:9222 | DevTools Protocol endpoint            |
 
 Plus Claude.app itself, launched via `open -a Claude --args --user-data-dir=...Claude-3p`.
 
 LaunchAgent plists are installed at:
 - `~/Library/LaunchAgents/com.cdo.proxy.plist`
 - `~/Library/LaunchAgents/com.cdo.web-mcp.plist`
+- `~/Library/LaunchAgents/com.cdo.chrome-mcp.plist`
+- `~/Library/LaunchAgents/com.cdo.mac-mcp.plist`
 
-Both have `RunAtLoad: true` and `KeepAlive: true` — the proxy and MCP server start at login and respawn on crash.
+All have `RunAtLoad: true` and `KeepAlive: true` — the proxy and MCP servers start at login and respawn on crash.
 
 ## Request flow — text chat (Cowork)
 
