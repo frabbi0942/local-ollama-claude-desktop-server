@@ -13,8 +13,36 @@ a future task.
 
 from __future__ import annotations
 
+import ipaddress
+from urllib.parse import urlparse
+
 from cdo.mac_mcp.runner import run_subprocess
 from cdo.mac_mcp.server import mcp
+
+
+def _is_private_or_loopback(host: str) -> bool:
+    """Return True if host is loopback / link-local / RFC1918 / unspecified.
+
+    Handles both DNS names ("localhost") and string-form IPv4/IPv6
+    addresses. Falls back to False (public) for DNS names that aren't
+    in the explicit deny-list.
+    """
+    if not host:
+        return True
+    h = host.lower().strip("[]")
+    if h in ("localhost",):
+        return True
+    try:
+        addr = ipaddress.ip_address(h)
+    except ValueError:
+        # Not an IP literal — DNS name not on the deny-list, treat as public.
+        return False
+    return (
+        addr.is_loopback
+        or addr.is_link_local
+        or addr.is_private
+        or addr.is_unspecified
+    )
 
 
 def _applescript_escape(s: str) -> str:
@@ -102,30 +130,20 @@ async def mac_open_app(app_name: str) -> str:
 async def mac_open_url(url: str) -> str:
     """Open a URL in the default browser.
 
-    Only http:// and https:// URLs targeting public/internet hosts are
-    accepted. Other schemes (file://, ssh://, x-apple-*, etc.) and
-    loopback/link-local hosts (localhost, 127.0.0.1, ::1, 169.254.0.0/16)
-    are rejected — opening browser tabs at local services or IMDS
-    endpoints can leak credentials or trigger unauthenticated calls
-    against services running on the user's machine or network.
+    Only http(s) URLs against public hosts are accepted. Loopback
+    (127.0.0.0/8, ::1), link-local (169.254.0.0/16), private RFC1918
+    ranges (10/8, 172.16/12, 192.168/16), and unspecified addresses
+    (0.0.0.0) are rejected — opening browser tabs at internal services
+    can leak credentials or trigger unauthenticated calls.
     """
     if not (url.startswith("http://") or url.startswith("https://")):
         return f"url scheme rejected (only http/https allowed): {url}"
-
-    from urllib.parse import urlparse
     try:
         parsed = urlparse(url)
     except Exception as e:
         return f"url parse failed: {e}"
-
-    host = (parsed.hostname or "").lower()
-    if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1", ""):
-        return f"url rejected: loopback/empty host not allowed: {url}"
-    if host.startswith("127."):
-        return f"url rejected: loopback range not allowed: {url}"
-    if host.startswith("169.254."):
-        return f"url rejected: link-local (IMDS range) not allowed: {url}"
-
+    if _is_private_or_loopback(parsed.hostname or ""):
+        return f"url rejected: private/loopback/link-local host not allowed: {url}"
     try:
         run_subprocess(["open", url])
         return f"opened {url}"

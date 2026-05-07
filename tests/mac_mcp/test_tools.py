@@ -312,3 +312,36 @@ async def test_mac_screen_info_uses_longer_timeout():
         await mac_screen_info()
     assert captured["timeout"] is not None
     assert captured["timeout"] >= 15.0
+
+
+async def test_mac_open_url_rejects_rfc1918_ranges():
+    from cdo.mac_mcp.tools import mac_open_url
+    for url in (
+        "http://10.0.0.1/",
+        "http://10.255.255.255/",
+        "http://172.16.0.1/",
+        "http://172.31.255.255/",
+        "http://192.168.1.1/",
+        "http://192.168.255.255/",
+    ):
+        out = await mac_open_url(url)
+        assert "rejected" in out.lower(), f"should reject {url}, got: {out}"
+
+
+async def test_mac_open_url_rejects_unspecified():
+    from cdo.mac_mcp.tools import mac_open_url
+    out = await mac_open_url("http://0.0.0.0/")
+    assert "rejected" in out.lower()
+
+
+async def test_mac_open_url_accepts_172_15_or_172_32_outside_rfc1918():
+    """Boundary check — 172.15.x.x and 172.32.x.x are NOT in 172.16/12."""
+    captured = {}
+    def fake_run(argv, **kw):
+        captured["argv"] = argv
+        return ""
+    with patch("cdo.mac_mcp.tools.run_subprocess", side_effect=fake_run):
+        from cdo.mac_mcp.tools import mac_open_url
+        # 172.15.x.x is public
+        await mac_open_url("http://172.15.1.1/")
+        assert captured["argv"] == ["open", "http://172.15.1.1/"]

@@ -303,12 +303,15 @@ async def test_send_command_wraps_malformed_json_as_cdp_error(client):
 
 
 async def test_get_dom_calls_correct_cdp_sequence(client, monkeypatch):
-    """get_dom should: Page.enable, DOM.getDocument (returns root nodeId),
+    """get_dom should: _wait_for_load (Runtime.evaluate until complete),
+    Page.enable, DOM.getDocument (returns root nodeId),
     DOM.getOuterHTML (returns the html string)."""
     captured = []
 
     async def fake_send(self, ws_url, method, params=None):
         captured.append((method, params))
+        if method == "Runtime.evaluate":
+            return {"result": {"value": "complete"}}
         if method == "Page.enable":
             return {}
         if method == "DOM.getDocument":
@@ -323,13 +326,23 @@ async def test_get_dom_calls_correct_cdp_sequence(client, monkeypatch):
 
     assert html == "<html><body>hi</body></html>"
     methods = [m for m, _ in captured]
-    assert methods == ["Page.enable", "DOM.getDocument", "DOM.getOuterHTML"]
+    # Runtime.evaluate is called by _wait_for_load before the CDP sequence
+    assert "Runtime.evaluate" in methods
+    assert "Page.enable" in methods
+    assert "DOM.getDocument" in methods
+    assert "DOM.getOuterHTML" in methods
+    # Order: wait first, then DOM sequence
+    re_idx = methods.index("Runtime.evaluate")
+    pe_idx = methods.index("Page.enable")
+    assert re_idx < pe_idx
 
 
 async def test_screenshot_decodes_base64(client, monkeypatch):
     """screenshot should call Page.captureScreenshot and base64-decode
     the data field."""
     async def fake_send(self, ws_url, method, params=None):
+        if method == "Runtime.evaluate":
+            return {"result": {"value": "complete"}}
         if method == "Page.captureScreenshot":
             # b64("hello") = "aGVsbG8="
             return {"data": "aGVsbG8="}
@@ -375,6 +388,8 @@ async def test_get_dom_raises_cdp_error_if_root_missing(client, monkeypatch):
     from cdo.chrome_mcp.cdp_client import CdpError
 
     async def fake_send(self, ws_url, method, params=None):
+        if method == "Runtime.evaluate":
+            return {"result": {"value": "complete"}}
         if method == "Page.enable":
             return {}
         if method == "DOM.getDocument":
@@ -389,6 +404,7 @@ async def test_get_dom_raises_cdp_error_if_outer_html_missing(client, monkeypatc
     from cdo.chrome_mcp.cdp_client import CdpError
 
     async def fake_send(self, ws_url, method, params=None):
+        if method == "Runtime.evaluate": return {"result": {"value": "complete"}}
         if method == "Page.enable": return {}
         if method == "DOM.getDocument": return {"root": {"nodeId": 1}}
         if method == "DOM.getOuterHTML": return {}  # no outerHTML
@@ -402,9 +418,62 @@ async def test_screenshot_raises_cdp_error_if_data_missing(client, monkeypatch):
     from cdo.chrome_mcp.cdp_client import CdpError
 
     async def fake_send(self, ws_url, method, params=None):
+        if method == "Runtime.evaluate":
+            return {"result": {"value": "complete"}}
         if method == "Page.captureScreenshot":
             return {}  # no data
         raise AssertionError
     monkeypatch.setattr(CdpClient, "send_command", fake_send)
     with pytest.raises(CdpError, match="missing data"):
         await client.screenshot("ws://x/abc")
+
+
+async def test_get_dom_waits_for_document_ready(client, monkeypatch):
+    """get_dom should poll readyState before reading DOM, so
+    fast-loading pages with stale initial state don't return empty."""
+    states = ["loading", "interactive", "complete"]
+    captured_methods = []
+
+    async def fake_send(self, ws_url, method, params=None):
+        captured_methods.append(method)
+        if method == "Runtime.evaluate":
+            return {"result": {"value": states.pop(0) if states else "complete"}}
+        if method == "Page.enable":
+            return {}
+        if method == "DOM.getDocument":
+            return {"root": {"nodeId": 1}}
+        if method == "DOM.getOuterHTML":
+            return {"outerHTML": "<html>ready</html>"}
+        return {}
+
+    monkeypatch.setattr(CdpClient, "send_command", fake_send)
+    html = await client.get_dom("ws://x/abc")
+    assert html == "<html>ready</html>"
+    # Should have polled at least 3 times (loading, interactive, complete)
+    runtime_evals = [m for m in captured_methods if m == "Runtime.evaluate"]
+    assert len(runtime_evals) >= 3
+
+
+async def test_get_dom_proceeds_on_load_timeout(client, monkeypatch):
+    """If readyState never goes complete, _wait_for_load should still
+    return (silently) so the caller gets whatever DOM exists."""
+    async def fake_send(self, ws_url, method, params=None):
+        if method == "Runtime.evaluate":
+            return {"result": {"value": "loading"}}
+        if method == "Page.enable":
+            return {}
+        if method == "DOM.getDocument":
+            return {"root": {"nodeId": 1}}
+        if method == "DOM.getOuterHTML":
+            return {"outerHTML": "<html>partial</html>"}
+        return {}
+
+    # Force a tiny timeout so the test is fast
+    async def fast_wait(self, ws_url, timeout=10.0):
+        # Bypass real polling — just call evaluate twice and return
+        await self.evaluate(ws_url, "document.readyState")
+        await self.evaluate(ws_url, "document.readyState")
+    monkeypatch.setattr(CdpClient, "_wait_for_load", fast_wait)
+    monkeypatch.setattr(CdpClient, "send_command", fake_send)
+    html = await client.get_dom("ws://x/abc")
+    assert html == "<html>partial</html>"

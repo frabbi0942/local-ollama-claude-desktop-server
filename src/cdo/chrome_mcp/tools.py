@@ -54,12 +54,6 @@ async def chrome_navigate(url: str) -> str:
 
 
 @mcp.tool()
-async def chrome_get_dom(url: str) -> str:
-    """Alias for chrome_navigate. Open URL, return rendered HTML, close."""
-    return await chrome_navigate(url)
-
-
-@mcp.tool()
 async def chrome_screenshot(url: str) -> str:
     """Open URL in a new tab, capture a PNG screenshot, return as a
     data URL (data:image/png;base64,...). Tab is closed afterward.

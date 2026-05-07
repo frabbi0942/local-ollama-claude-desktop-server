@@ -18,6 +18,12 @@ class MacConfig(BaseModel):
 
     Defaults are conservative (safe mode). Overrides come via env var:
       - CDO_MAC_MCP_DANGER_MODE   ("1", "true", "yes" → True; else False)
+
+    NOTE: danger_mode is currently parsed but NOT consulted by the server
+    — there are no danger-mode tools registered yet. The flag exists so
+    the env var contract is stable; future additions like
+    `mac_run_applescript` will read this. Setting CDO_MAC_MCP_DANGER_MODE=1
+    today does nothing.
     """
 
     danger_mode: bool = False

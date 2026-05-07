@@ -142,7 +142,7 @@ The three MCP servers expose **20+ tools** to Claude Desktop:
 : `web_search`, `fetch_page`, `screenshot`
 
 **`cdo-chrome-mcp`** (your real Chrome via CDP — start with `--remote-debugging-port=9222`)
-: `chrome_navigate`, `chrome_get_dom`, `chrome_screenshot`, `chrome_evaluate`, `chrome_list_tabs`, `chrome_open_tab`, `chrome_close_tab`
+: `chrome_navigate`, `chrome_screenshot`, `chrome_evaluate`, `chrome_list_tabs`, `chrome_open_tab`, `chrome_close_tab`
 
 **`cdo-mac-mcp`** (osascript / pbcopy / open / say / pmset / system_profiler — safe-mode allowlist)
 : `mac_clipboard_read`, `mac_clipboard_write`, `mac_notification`, `mac_open_app`, `mac_open_url` (http(s) only, no loopback / link-local), `mac_list_running_apps`, `mac_get_frontmost_app`, `mac_say`, `mac_battery_status`, `mac_screen_info`

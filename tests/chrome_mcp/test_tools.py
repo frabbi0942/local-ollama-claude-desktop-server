@@ -46,12 +46,6 @@ async def test_chrome_navigate_returns_dom(fake_client):
     fake_client.close_tab.assert_awaited_once_with("T1")
 
 
-async def test_chrome_get_dom_alias(fake_client):
-    from cdo.chrome_mcp.tools import chrome_get_dom
-    out = await chrome_get_dom("https://example.com")
-    assert "<body>ok</body>" in out
-
-
 async def test_chrome_screenshot_returns_data_url(fake_client):
     from cdo.chrome_mcp.tools import chrome_screenshot
     out = await chrome_screenshot("https://example.com")

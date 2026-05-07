@@ -13,6 +13,8 @@ from cdo.mac_mcp.config import MacConfig
 
 mcp = FastMCP("cdo-mac")
 config = MacConfig.from_env()
+# NOTE: config.danger_mode is parsed but not yet consulted — no
+# danger-mode tools are registered. See MacConfig docstring.
 
 
 def run() -> None:

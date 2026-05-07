@@ -139,6 +139,31 @@ class CdpClient:
                 f"CDP {method} timed out after "
                 f"{self._cfg.ws_timeout}s") from e
 
+    async def _wait_for_load(
+        self, ws_url: str, timeout: float = 10.0,
+    ) -> None:
+        """Block until document.readyState == "complete" or timeout.
+
+        Chrome's /json/new only triggers navigation; it doesn't wait for
+        load. Without this poll, get_dom/screenshot/evaluate often
+        capture about:blank or a half-loaded page.
+
+        Uses Runtime.evaluate (one-shot CDP command) instead of
+        Page.loadEventFired (event listener) to keep the
+        send_command-based architecture flat — events would require a
+        second receive-loop variant.
+
+        Silently returns on timeout — content capture proceeds with
+        whatever the page state is. Better to return partial content
+        than to surface a confusing CdpError.
+        """
+        deadline = asyncio.get_event_loop().time() + timeout
+        while asyncio.get_event_loop().time() < deadline:
+            state = await self.evaluate(ws_url, "document.readyState")
+            if state == "complete":
+                return
+            await asyncio.sleep(0.1)
+
     async def get_dom(self, ws_url: str) -> str:
         """Return the page's outerHTML.
 
@@ -146,6 +171,7 @@ class CdpClient:
         DOM.getDocument (returns root nodeId), then DOM.getOuterHTML
         on that root.
         """
+        await self._wait_for_load(ws_url)
         await self.send_command(ws_url, "Page.enable")
         doc = await self.send_command(ws_url, "DOM.getDocument")
         node_id = doc.get("root", {}).get("nodeId")
@@ -162,6 +188,7 @@ class CdpClient:
 
     async def screenshot(self, ws_url: str) -> bytes:
         """Capture the current viewport as a PNG, return raw bytes."""
+        await self._wait_for_load(ws_url)
         result = await self.send_command(ws_url, "Page.captureScreenshot")
         data = result.get("data")
         if data is None:
@@ -176,6 +203,10 @@ class CdpClient:
         come back as JSON-deserialized Python values. Functions, DOM
         nodes, and other non-serializable values return None (their
         `result.value` is absent).
+
+        NOTE: evaluate must NOT call _wait_for_load — it would recurse
+        infinitely (since _wait_for_load uses evaluate). The model can
+        call chrome_evaluate explicitly with their own load checks.
         """
         result = await self.send_command(
             ws_url, "Runtime.evaluate",
