@@ -42,6 +42,7 @@ Changelog = "https://github.com/frabbi0942/cdo/blob/main/CHANGELOG.md"
 cdo = "cdo.cli:main"
 cdo-web-mcp = "cdo.web_mcp:main"
 cdo-chrome-mcp = "cdo.chrome_mcp:main"
+cdo-mac-mcp = "cdo.mac_mcp:main"
 
 [project.optional-dependencies]
 dev = [
