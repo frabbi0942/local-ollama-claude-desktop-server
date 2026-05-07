@@ -1,3 +1,4 @@
+import asyncio
 import pytest
 import respx
 from httpx import Response
@@ -251,4 +252,51 @@ async def test_send_command_raises_if_socket_closes_without_response(client):
     with patch("cdo.chrome_mcp.cdp_client.websockets.connect",
                new=lambda url, **kw: FakeConnect(FakeWs())):
         with pytest.raises(CdpError, match="closed"):
+            await client.send_command("ws://x/abc", "Test.method")
+
+
+async def test_send_command_times_out_on_unresponsive_chrome(client, monkeypatch):
+    """If Chrome accepts the WS but never replies, send_command must
+    raise CdpError after ws_timeout seconds (not block forever)."""
+    from cdo.chrome_mcp.cdp_client import CdpError
+
+    # Pydantic models are immutable by default — swap in a fresh config
+    from cdo.chrome_mcp.config import ChromeConfig
+    client._cfg = ChromeConfig(cdp_url="http://localhost:9222",
+                               connect_timeout=5.0, ws_timeout=0.05)
+
+    class HangingWs:
+        async def send(self, msg):
+            pass
+        async def __aiter__(self):
+            await asyncio.sleep(10)  # never yields
+            yield  # unreachable
+
+    class FakeConnect:
+        def __init__(self, ws): self._ws = ws
+        async def __aenter__(self): return self._ws
+        async def __aexit__(self, *a): return None
+
+    with patch("cdo.chrome_mcp.cdp_client.websockets.connect",
+               new=lambda url, **kw: FakeConnect(HangingWs())):
+        with pytest.raises(CdpError, match="timed out"):
+            await client.send_command("ws://x/abc", "Test.method")
+
+
+async def test_send_command_wraps_malformed_json_as_cdp_error(client):
+    from cdo.chrome_mcp.cdp_client import CdpError
+
+    class BadJsonWs:
+        async def send(self, msg): pass
+        async def __aiter__(self):
+            yield "{not valid json"
+
+    class FakeConnect:
+        def __init__(self, ws): self._ws = ws
+        async def __aenter__(self): return self._ws
+        async def __aexit__(self, *a): return None
+
+    with patch("cdo.chrome_mcp.cdp_client.websockets.connect",
+               new=lambda url, **kw: FakeConnect(BadJsonWs())):
+        with pytest.raises(CdpError, match="malformed frame"):
             await client.send_command("ws://x/abc", "Test.method")

@@ -15,3 +15,10 @@ def test_env_override(monkeypatch):
     cfg = ChromeConfig.from_env()
     assert cfg.cdp_url == "http://localhost:9333"
     assert cfg.connect_timeout == 12.5
+
+
+def test_ws_timeout_default_and_override(monkeypatch):
+    monkeypatch.delenv("CDO_CHROME_MCP_WS_TIMEOUT", raising=False)
+    assert ChromeConfig.from_env().ws_timeout == 30.0
+    monkeypatch.setenv("CDO_CHROME_MCP_WS_TIMEOUT", "60")
+    assert ChromeConfig.from_env().ws_timeout == 60.0

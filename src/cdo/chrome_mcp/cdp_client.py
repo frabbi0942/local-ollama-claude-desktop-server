@@ -10,6 +10,7 @@ Stateless across calls — each method opens its own httpx client.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from urllib.parse import quote
@@ -18,6 +19,13 @@ import httpx
 import websockets
 
 from cdo.chrome_mcp.config import ChromeConfig
+
+
+# Max DOM/screenshot/eval payload size we accept on a CDP socket.
+# 10 MB fits typical full-page screenshots and large DOMs without
+# truncation; large enough to not silently drop legitimate data,
+# small enough to bound memory use per call.
+_WS_MAX_SIZE = 10 * 1024 * 1024
 
 
 class CdpError(RuntimeError):
@@ -84,29 +92,48 @@ class CdpClient:
         """Open a websocket to a CDP target, send one method call,
         return its `result` field.
 
-        CDP wire format:
-          - client → server:  {id: int, method: str, params: dict}
-          - server → client:  {id: int, result: dict}  on success
-                          OR  {id: int, error: {code, message}}  on failure
+        Wire format (CDP):
+          - client → server:  {id, method, params}
+          - server → client:  {id, result}    on success
+                          OR  {id, error}     on failure
                           OR  {method, params}  for unrelated events
+                                                 (no id — skipped)
 
-        We use a fixed id=1 since each call opens a fresh socket. Events
-        without a matching id are skipped. If the socket closes without
-        a response, CdpError is raised.
+        We use a fixed id=1 since each call opens a fresh socket. If
+        Chrome doesn't reply within `ws_timeout` (config), CdpError is
+        raised — without this, a crashed tab or hung renderer would
+        block the caller indefinitely.
         """
         params = params or {}
-        async with websockets.connect(ws_url, max_size=10 * 1024 * 1024) as ws:
-            await ws.send(json.dumps(
-                {"id": 1, "method": method, "params": params}))
-            async for raw in ws:
-                msg = json.loads(raw)
-                if msg.get("id") != 1:
-                    continue
-                if "error" in msg:
-                    err = msg["error"]
-                    raise CdpError(
-                        f"CDP {method} failed: "
-                        f"{err.get('message', err)} (code={err.get('code')})")
-                return msg.get("result", {})
-        raise CdpError(
-            f"CDP socket closed before response to {method}")
+
+        async def _do_call() -> dict:
+            async with websockets.connect(
+                ws_url, max_size=_WS_MAX_SIZE,
+            ) as ws:
+                await ws.send(json.dumps(
+                    {"id": 1, "method": method, "params": params}))
+                async for raw in ws:
+                    try:
+                        msg = json.loads(raw)
+                    except json.JSONDecodeError as e:
+                        raise CdpError(
+                            f"CDP {method}: malformed frame: {e}") from e
+                    if msg.get("id") != 1:
+                        continue
+                    if "error" in msg:
+                        err = msg["error"]
+                        raise CdpError(
+                            f"CDP {method} failed: "
+                            f"{err.get('message', err)} "
+                            f"(code={err.get('code')})")
+                    return msg.get("result", {})
+            raise CdpError(
+                f"CDP socket closed before response to {method}")
+
+        try:
+            return await asyncio.wait_for(
+                _do_call(), timeout=self._cfg.ws_timeout)
+        except asyncio.TimeoutError as e:
+            raise CdpError(
+                f"CDP {method} timed out after "
+                f"{self._cfg.ws_timeout}s") from e
