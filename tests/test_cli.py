@@ -465,3 +465,61 @@ def test_install_continues_when_3p_bootstrap_succeeds(tmp_path):
     assert wait.call_count == 1
     assert (base / "configLibrary"
             / "00000000-0000-4000-8000-000000000114.json").exists()
+
+
+def test_install_writes_mcp_config_when_camofox_present(tmp_path):
+    """If `which camofox-browser` finds it (or shutil.which finds the
+    npm binary), install registers cdo-web-mcp in Claude-3p mcp.json
+    so the model can browse the web."""
+    from unittest.mock import patch
+    runner = CliRunner()
+    base = tmp_path / "Claude-3p"
+    la_base = tmp_path / "LaunchAgents"
+
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.run_ollama_launch_3p"), \
+         patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=True), \
+         patch("cdo.cli.installer.open_claude_app"), \
+         patch("cdo.cli.installer.load_launch_agent"):
+        result = runner.invoke(main, [
+            "install",
+            "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base),
+            "--cdo-exec", "/usr/local/bin/cdo",
+        ])
+    assert result.exit_code == 0, result.output
+    import json
+    mcp_path = base / "mcp.json"
+    assert mcp_path.exists(), "mcp.json should have been written"
+    body = json.loads(mcp_path.read_text())
+    assert "cdo-web" in body["mcpServers"]
+    assert body["mcpServers"]["cdo-web"]["command"] == "cdo-web-mcp"
+
+
+def test_restore_drops_mcp_entry(tmp_path):
+    """restore should clean up our MCP entry too (the whole Claude-3p
+    dir is removed, but verify the entry IS gone afterwards)."""
+    from unittest.mock import patch
+    runner = CliRunner()
+    base = tmp_path / "Claude-3p"
+    la_base = tmp_path / "LaunchAgents"
+
+    # First install (writes mcp.json among other things).
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.run_ollama_launch_3p"), \
+         patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=True), \
+         patch("cdo.cli.installer.open_claude_app"), \
+         patch("cdo.cli.installer.load_launch_agent"):
+        runner.invoke(main, [
+            "install", "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base),
+            "--cdo-exec", "/usr/local/bin/cdo", "--no-launch"])
+    assert (base / "mcp.json").exists()
+    # Then restore.
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.unload_launch_agent"), \
+         patch("cdo.cli.installer.open_claude_app"):
+        runner.invoke(main, [
+            "restore", "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base)])
+    assert not (base / "mcp.json").exists(), "Claude-3p dir removed in restore"

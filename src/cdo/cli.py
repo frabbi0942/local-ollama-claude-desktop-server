@@ -118,6 +118,19 @@ def install(launch: bool, autostart: bool,
         gateway_api_key="cdo",
     )
 
+    # Register cdo-web-mcp so Claude Desktop offers it as a tool source.
+    # The MCP server itself runs on demand via stdio when Claude calls it.
+    click.echo("Registering cdo-web-mcp in Claude-3p MCP config...")
+    installer.write_mcp_config(
+        paths,
+        server_name="cdo-web",
+        command="cdo-web-mcp",
+        env={
+            "CAMOFOX_URL": "http://localhost:9377",
+            "CAMOFOX_USER_ID": "cdo-web-mcp",
+        },
+    )
+
     if autostart:
         exec_path = cdo_exec or shutil.which("cdo") or sys.argv[0]
         click.echo(f"Installing LaunchAgent at {la_paths.plist_file}")

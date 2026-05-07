@@ -2,8 +2,9 @@
 
 Run Claude Desktop on local Ollama models.
 
-> **Status: v0.1.2 alpha.** All planned features ship: streaming chat,
-> thinking blocks, tool calling, vision, PDF, and a one-command installer.
+> **Status: v0.1.3 alpha.** All planned features ship: streaming chat,
+> thinking blocks, tool calling, vision, PDF, web search via camofox,
+> and a one-command installer.
 
 ## Prerequisites
 
@@ -90,6 +91,30 @@ Full manual recipe is the original setup file in `~/Desktop/claude-local-ollama-
 - [x] Image input (base64 and URL sources) — vision-capable models only
 - [x] PDF documents — rendered per-page + text extracted
 - [x] User-extensible model family lists (`families.vision` / `families.tools` in config.yaml) for capability detection on models cdo doesn't know about yet
+
+## Web search via cdo-web-mcp
+
+After install, the local model can search the web through camofox-browser. One-time setup:
+
+1. Clone and start [camofox-browser](https://github.com/jo-inc/camofox-browser):
+   ```bash
+   git clone https://github.com/jo-inc/camofox-browser
+   cd camofox-browser
+   npm install && npm start
+   ```
+   This starts a fingerprint-spoofing Firefox at `localhost:9377`.
+
+2. Re-run `cdo install --launch` (or quit + reopen Claude). The installer auto-registers `cdo-web-mcp` in Claude-3p's MCP config.
+
+3. In Claude Desktop, ask "search the web for ..." — the model will call `web_search` via MCP, camofox handles the browsing, results stream back.
+
+The MCP server is launched on demand by Claude Desktop. You don't run `cdo-web-mcp` directly.
+
+### Tools provided
+
+- `web_search(query, max_results)` — DuckDuckGo search results
+- `fetch_page(url)` — accessibility snapshot of any URL
+- `screenshot(url)` — PNG of any URL as a base64 data URL
 
 ## Adding support for new models
 
