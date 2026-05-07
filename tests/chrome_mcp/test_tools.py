@@ -43,7 +43,30 @@ async def test_chrome_navigate_returns_dom(fake_client):
     out = await chrome_navigate("https://example.com")
     assert "<body>ok</body>" in out
     fake_client.new_tab.assert_awaited_once_with("https://example.com")
-    fake_client.close_tab.assert_awaited_once_with("T1")
+    # Tab is intentionally LEFT OPEN — user wants to see the page.
+    fake_client.close_tab.assert_not_awaited()
+
+
+async def test_chrome_navigate_leaves_tab_open_on_get_dom_failure(fake_client):
+    """Even when get_dom errors, the tab stays open. The user opened it
+    deliberately; closing it would surprise them."""
+    fake_client.get_dom = AsyncMock(side_effect=Exception("DOM error"))
+    from cdo.chrome_mcp.tools import chrome_navigate
+    out = await chrome_navigate("https://example.com")
+    assert "DOM error" in out or "failed" in out
+    fake_client.close_tab.assert_not_awaited()
+
+
+async def test_chrome_screenshot_leaves_tab_open(fake_client):
+    from cdo.chrome_mcp.tools import chrome_screenshot
+    await chrome_screenshot("https://example.com")
+    fake_client.close_tab.assert_not_awaited()
+
+
+async def test_chrome_evaluate_leaves_tab_open(fake_client):
+    from cdo.chrome_mcp.tools import chrome_evaluate
+    await chrome_evaluate("https://example.com", "document.title")
+    fake_client.close_tab.assert_not_awaited()
 
 
 async def test_chrome_screenshot_returns_data_url(fake_client):
@@ -89,12 +112,6 @@ async def test_chrome_navigate_handles_chrome_offline(fake_client):
     assert "9222" in out or "remote-debugging-port" in out
 
 
-async def test_chrome_navigate_closes_tab_even_on_get_dom_failure(fake_client):
-    """Tab cleanup must happen on the failure path too."""
-    fake_client.get_dom = AsyncMock(side_effect=Exception("DOM error"))
-    from cdo.chrome_mcp.tools import chrome_navigate
-    await chrome_navigate("https://example.com")
-    fake_client.close_tab.assert_awaited_once_with("T1")
 
 
 async def test_chrome_list_tabs_skips_entries_missing_id(fake_client):

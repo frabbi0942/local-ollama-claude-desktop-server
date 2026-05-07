@@ -30,6 +30,7 @@ async def chrome_navigate(url: str) -> str:
     USE THIS FOR:
       - "look up <topic>" / "what does <site> say about <topic>"
       - "find today's <scores/news/prices> on <site>"
+      - "open <site> in chrome" (and tell me what's on it)
       - reading the live state of a page (after JavaScript runs)
       - inspecting what's rendered in the user's REAL browser
 
@@ -40,8 +41,9 @@ async def chrome_navigate(url: str) -> str:
     not what the user actually sees.
 
     The tab opens in the user's Chrome (real cookies, real logged-in
-    sessions, real fingerprint), waits for `document.readyState === "complete"`,
-    captures the rendered DOM, then closes.
+    sessions, real fingerprint), waits for navigation + SPA hydration,
+    and **stays open** so the user can see and interact with the page.
+    Use `chrome_list_tabs` and `chrome_close_tab` to clean up later.
 
     Args:
         url: Full URL (http:// or https://).
@@ -58,11 +60,9 @@ async def chrome_navigate(url: str) -> str:
         return await client.get_dom(tab["webSocketDebuggerUrl"])
     except Exception as e:
         return f"chrome_navigate failed: {e}"
-    finally:
-        try:
-            await client.close_tab(tab["id"])
-        except Exception:
-            pass  # cleanup is best-effort; don't mask the original error
+    # Tab is intentionally left open — the user wants to see the page they
+    # asked us to open. For cleanup use chrome_close_tab(tab_id) where
+    # tab_id comes from chrome_list_tabs.
 
 
 @mcp.tool()
@@ -76,7 +76,8 @@ async def chrome_screenshot(url: str) -> str:
       - debugging visual rendering issues
 
     The screenshot reflects the user's real Chrome (their fonts, their
-    extensions if any, their logged-in state). Returns a data URL
+    extensions if any, their logged-in state). The tab **stays open**
+    so the user can see and interact with the page. Returns a data URL
     (data:image/png;base64,...).
     """
     try:
@@ -88,11 +89,7 @@ async def chrome_screenshot(url: str) -> str:
         return f"data:image/png;base64,{base64.standard_b64encode(png).decode()}"
     except Exception as e:
         return f"chrome_screenshot failed: {e}"
-    finally:
-        try:
-            await client.close_tab(tab["id"])
-        except Exception:
-            pass
+    # Tab left open — see chrome_navigate.
 
 
 @mcp.tool()
@@ -101,6 +98,9 @@ async def chrome_evaluate(url: str, expression: str) -> str:
 
     The expression must return a JSON-serializable value. Functions,
     DOM nodes, and other non-serializable results return "null".
+
+    The tab **stays open** so the user can see and interact with the
+    page. Use chrome_close_tab(tab_id) for cleanup.
 
     Args:
         url: Full URL to load before evaluating.
@@ -117,11 +117,7 @@ async def chrome_evaluate(url: str, expression: str) -> str:
         return json.dumps(value)
     except Exception as e:
         return f"chrome_evaluate failed: {e}"
-    finally:
-        try:
-            await client.close_tab(tab["id"])
-        except Exception:
-            pass
+    # Tab left open — see chrome_navigate.
 
 
 @mcp.tool()
