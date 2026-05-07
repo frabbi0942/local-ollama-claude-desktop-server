@@ -205,14 +205,15 @@ def test_only_server_side_tools_means_no_tools_in_payload():
 
 
 def test_local_tool_guidance_injected_when_chrome_tool_present():
-    """When chrome_navigate is in the tool list, the proxy should append
-    a system message redirecting the model to local MCP tools (and away
-    from Anthropic Cloud tabs_context_mcp)."""
+    """When a chrome tool is in the tool list (with Claude Desktop's
+    `mcp__<server>__` prefix), the proxy should append a system message
+    redirecting the model to local MCP tools."""
     req = make_anth(
         system="You are Cowork.",
         messages=[{"role": "user", "content": "open espn.com"}],
         tools=[{
-            "name": "chrome_navigate",
+            # Claude Desktop applies this prefix to managedMcpServers tools.
+            "name": "mcp__cdo-chrome__chrome_navigate",
             "description": "Open URL",
             "input_schema": {"type": "object",
                              "properties": {"url": {"type": "string"}}},
@@ -232,11 +233,12 @@ def test_local_tool_guidance_injected_when_chrome_tool_present():
 
 
 def test_local_tool_guidance_injected_when_only_web_or_mac_tools():
-    """Injection triggers on ANY local MCP tool, not just chrome_*."""
+    """Injection triggers on ANY local MCP tool, not just chrome_*.
+    Also uses the prefixed-name form."""
     req = make_anth(
         messages=[{"role": "user", "content": "search"}],
         tools=[{
-            "name": "web_search",
+            "name": "mcp__cdo-web__web_search",
             "description": "Search",
             "input_schema": {"type": "object",
                              "properties": {"query": {"type": "string"}}},
@@ -272,3 +274,42 @@ def test_local_tool_guidance_NOT_injected_when_no_tools_at_all():
     out = to_ollama_request(req, ollama_model="qwen3:32b")
     system_msgs = [m for m in out.messages if m.role == "system"]
     assert len(system_msgs) == 0
+
+
+def test_local_tool_guidance_matches_bare_names_too():
+    """Bare names (no `mcp__<server>__` prefix) also trigger injection.
+    Some MCP transports / Claude Desktop versions may not apply the
+    prefix; we want to handle both."""
+    req = make_anth(
+        messages=[{"role": "user", "content": "x"}],
+        tools=[{
+            "name": "chrome_navigate",
+            "description": "open URL",
+            "input_schema": {"type": "object",
+                             "properties": {"url": {"type": "string"}}},
+        }],
+    )
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    system_msgs = [m for m in out.messages if m.role == "system"]
+    assert len(system_msgs) == 1
+    assert "DEPLOYMENT NOTE" in system_msgs[0].content
+
+
+def test_local_tool_guidance_injection_mentions_prefixed_names():
+    """The injection text itself should reference the prefixed full
+    names (mcp__cdo-chrome__chrome_navigate) so the model can pick the
+    right entry from its tools list."""
+    req = make_anth(
+        messages=[{"role": "user", "content": "x"}],
+        tools=[{
+            "name": "mcp__cdo-chrome__chrome_navigate",
+            "description": "x",
+            "input_schema": {"type": "object",
+                             "properties": {"url": {"type": "string"}}},
+        }],
+    )
+    out = to_ollama_request(req, ollama_model="qwen3:32b")
+    sys_content = next(m.content for m in out.messages if m.role == "system")
+    assert "mcp__cdo-chrome__chrome_navigate" in sys_content
+    assert "mcp__cdo-web__" in sys_content
+    assert "mcp__cdo-mac__" in sys_content

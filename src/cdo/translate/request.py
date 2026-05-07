@@ -43,20 +43,33 @@ _LOCAL_TOOL_GUIDANCE = """
 DEPLOYMENT NOTE (cdo proxy injection):
 
 This Claude Desktop is running in 3P mode against a local Ollama model.
-The Anthropic Cloud "Claude in Chrome" / `tabs_context_mcp` / browser
-extension tools are NOT installed — they will FAIL with "extension
-isn't connected" errors. Do not call them.
+The "Claude in Chrome" / `tabs_context_mcp` / `tabs` / browser extension
+tools DO NOT EXIST in this deployment — if you try to call them you
+will hallucinate a tool that isn't in your tools list. Calls will fail
+silently or return "extension isn't connected" errors. Do not call them.
 
-For browser/page tasks, use the local MCP tools:
-  - `chrome_navigate(url)` — opens the URL in the user's real Chrome,
-    returns rendered DOM. Tab stays open. Use for "look up X on Y site",
-    "find current scores/news/prices", "open X in chrome", etc.
-  - `chrome_screenshot(url)` — PNG of the rendered page.
-  - `chrome_evaluate(url, expression)` — runs JS, returns JSON value.
-  - `web_search(query)` — privacy-respecting search via camofox.
-  - `fetch_page(url)` — quick text fetch via camofox.
+For browser/page tasks, use the actual MCP tools that ARE in your tools
+list. They have a `mcp__cdo-<server>__` prefix in their full names:
 
-For URLs the user wants launched but not read, use `mac_open_url(url)`.
+  - `mcp__cdo-chrome__chrome_navigate(url)` — opens URL in the user's
+    real Chrome, returns rendered DOM. Tab stays open. Use for
+    "look up X on Y site", "find current scores/news/prices",
+    "open X in chrome", "navigate to <site>", etc. PREFER THIS for
+    any browser-control task.
+  - `mcp__cdo-chrome__chrome_screenshot(url)` — PNG of the page.
+  - `mcp__cdo-chrome__chrome_evaluate(url, expression)` — runs JS,
+    returns JSON value.
+  - `mcp__cdo-web__web_search(query)` — privacy-respecting search via
+    camofox.
+  - `mcp__cdo-web__fetch_page(url)` — quick text fetch via camofox.
+
+For URLs the user wants launched but not read, use
+`mcp__cdo-mac__mac_open_url(url)`.
+
+When picking a browser tool for "open X in chrome and read me Y", the
+correct tool is `mcp__cdo-chrome__chrome_navigate(url=...)`. Do not
+substitute Cowork's built-in `tabs` / `tabs_context_mcp` / "Claude in
+Chrome" — those will fail in this 3P deployment.
 """.strip()
 
 
@@ -81,12 +94,22 @@ def _has_local_mcp_tools(tools) -> bool:
     """Return True if at least one of cdo's local MCP tools is in the
     request's tool list.
 
+    Claude Desktop namespaces tools from `managedMcpServers` as
+    `mcp__<server-name>__<tool-name>` (e.g. `mcp__cdo-chrome__chrome_navigate`).
+    We match by the suffix after the last `__`, so both prefixed and
+    bare names are recognized — the bare form supports any future
+    transport that doesn't apply the prefix.
+
     Used to decide whether to inject _LOCAL_TOOL_GUIDANCE — pointless
     to redirect to local tools that aren't actually registered.
     """
     if not tools:
         return False
-    return any(t.name in _LOCAL_MCP_TOOL_NAMES for t in tools)
+    for t in tools:
+        bare = t.name.rsplit("__", 1)[-1]
+        if bare in _LOCAL_MCP_TOOL_NAMES:
+            return True
+    return False
 
 
 def _system_to_string(system: str | list[AnthTextBlock] | None) -> str | None:
