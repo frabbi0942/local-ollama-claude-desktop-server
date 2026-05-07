@@ -210,3 +210,105 @@ async def test_mac_open_url_still_accepts_public_https():
         out = await mac_open_url("https://example.com/path?q=1")
     assert captured["argv"] == ["open", "https://example.com/path?q=1"]
     assert "example.com" in out
+
+
+async def test_mac_list_running_apps_returns_text():
+    fake_output = "Safari, Finder, Mail, Code"
+    with patch("cdo.mac_mcp.tools.run_subprocess", return_value=fake_output):
+        from cdo.mac_mcp.tools import mac_list_running_apps
+        out = await mac_list_running_apps()
+    assert "Safari" in out
+    assert "Finder" in out
+
+
+async def test_mac_list_running_apps_handles_failure():
+    with patch("cdo.mac_mcp.tools.run_subprocess",
+               side_effect=RuntimeError("permission")):
+        from cdo.mac_mcp.tools import mac_list_running_apps
+        out = await mac_list_running_apps()
+    assert "failed" in out.lower() or "permission" in out
+
+
+async def test_mac_get_frontmost_app():
+    with patch("cdo.mac_mcp.tools.run_subprocess", return_value="Code"):
+        from cdo.mac_mcp.tools import mac_get_frontmost_app
+        out = await mac_get_frontmost_app()
+    assert out == "Code"
+
+
+async def test_mac_say_uses_say_command():
+    captured = {}
+    def fake_run(argv, **kw):
+        captured["argv"] = argv
+        captured["timeout"] = kw.get("timeout")
+        return ""
+    with patch("cdo.mac_mcp.tools.run_subprocess", side_effect=fake_run):
+        from cdo.mac_mcp.tools import mac_say
+        await mac_say("hello world")
+    assert captured["argv"][0] == "say"
+    assert captured["argv"][-1] == "hello world"
+
+
+async def test_mac_say_with_voice_passes_v_flag():
+    captured = {}
+    def fake_run(argv, **kw):
+        captured["argv"] = argv
+        return ""
+    with patch("cdo.mac_mcp.tools.run_subprocess", side_effect=fake_run):
+        from cdo.mac_mcp.tools import mac_say
+        await mac_say("hello", voice="Samantha")
+    assert "-v" in captured["argv"]
+    v_index = captured["argv"].index("-v")
+    assert captured["argv"][v_index + 1] == "Samantha"
+
+
+async def test_mac_say_uses_longer_timeout():
+    """`say` can take many seconds for long text — timeout must allow it."""
+    captured = {}
+    def fake_run(argv, **kw):
+        captured["timeout"] = kw.get("timeout")
+        return ""
+    with patch("cdo.mac_mcp.tools.run_subprocess", side_effect=fake_run):
+        from cdo.mac_mcp.tools import mac_say
+        await mac_say("hello")
+    assert captured["timeout"] is not None
+    assert captured["timeout"] >= 30.0
+
+
+async def test_mac_battery_status_returns_text():
+    fake = ("Now drawing from 'Battery Power'\n"
+            " -InternalBattery-0 (id=...): 87%; discharging; 4:23 remaining")
+    with patch("cdo.mac_mcp.tools.run_subprocess", return_value=fake):
+        from cdo.mac_mcp.tools import mac_battery_status
+        out = await mac_battery_status()
+    assert "87%" in out
+
+
+async def test_mac_battery_status_handles_failure():
+    with patch("cdo.mac_mcp.tools.run_subprocess",
+               side_effect=RuntimeError("pmset not found")):
+        from cdo.mac_mcp.tools import mac_battery_status
+        out = await mac_battery_status()
+    assert "failed" in out.lower()
+
+
+async def test_mac_screen_info_returns_text():
+    fake = ("Displays:\n  Built-in Display:\n    Resolution: 2560 x 1600\n"
+            "    Main Display: Yes\n")
+    with patch("cdo.mac_mcp.tools.run_subprocess", return_value=fake):
+        from cdo.mac_mcp.tools import mac_screen_info
+        out = await mac_screen_info()
+    assert "2560" in out
+
+
+async def test_mac_screen_info_uses_longer_timeout():
+    """system_profiler is slow — timeout must allow >10s."""
+    captured = {}
+    def fake_run(argv, **kw):
+        captured["timeout"] = kw.get("timeout")
+        return ""
+    with patch("cdo.mac_mcp.tools.run_subprocess", side_effect=fake_run):
+        from cdo.mac_mcp.tools import mac_screen_info
+        await mac_screen_info()
+    assert captured["timeout"] is not None
+    assert captured["timeout"] >= 15.0

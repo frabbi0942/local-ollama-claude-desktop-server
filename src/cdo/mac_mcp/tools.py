@@ -131,3 +131,82 @@ async def mac_open_url(url: str) -> str:
         return f"opened {url}"
     except RuntimeError as e:
         return f"open_url failed: {e}"
+
+
+@mcp.tool()
+async def mac_list_running_apps() -> str:
+    """Return a comma-separated list of currently running app names.
+
+    Filtered to user-facing apps (background-only processes excluded).
+    """
+    script = (
+        'tell application "System Events" to get name of every '
+        'process where background only is false'
+    )
+    try:
+        return run_subprocess(["osascript", "-e", script])
+    except RuntimeError as e:
+        return f"list_running_apps failed: {e}"
+
+
+@mcp.tool()
+async def mac_get_frontmost_app() -> str:
+    """Return the name of the currently focused (frontmost) application."""
+    script = (
+        'tell application "System Events" to get name of '
+        'first application process whose frontmost is true'
+    )
+    try:
+        return run_subprocess(["osascript", "-e", script])
+    except RuntimeError as e:
+        return f"get_frontmost_app failed: {e}"
+
+
+@mcp.tool()
+async def mac_say(text: str, voice: str | None = None) -> str:
+    """Speak text aloud through the system default audio output.
+
+    Args:
+        text: What to say (sent as a single argv element to `say` —
+            no shell, no escaping needed).
+        voice: Optional voice name (e.g. "Samantha", "Alex"). Run
+            `say -v ?` in Terminal for the full list.
+    """
+    argv = ["say"]
+    if voice:
+        argv += ["-v", voice]
+    argv.append(text)
+    try:
+        run_subprocess(argv, timeout=60.0)  # speech can take many seconds
+        return "spoken"
+    except RuntimeError as e:
+        return f"say failed: {e}"
+
+
+@mcp.tool()
+async def mac_battery_status() -> str:
+    """Return raw `pmset -g batt` output.
+
+    Battery percentage, AC state, estimated remaining time. Caller is
+    expected to parse the human-readable output (it's stable enough
+    across macOS versions for the model to read).
+    """
+    try:
+        return run_subprocess(["pmset", "-g", "batt"])
+    except RuntimeError as e:
+        return f"battery_status failed: {e}"
+
+
+@mcp.tool()
+async def mac_screen_info() -> str:
+    """Return macOS display configuration (resolution, displays, etc.).
+
+    Sourced from `system_profiler SPDisplaysDataType` — slow but
+    authoritative. Timeout is 30s to allow for the GPU enumeration
+    that system_profiler does on first call.
+    """
+    try:
+        return run_subprocess(
+            ["system_profiler", "SPDisplaysDataType"], timeout=30.0)
+    except RuntimeError as e:
+        return f"screen_info failed: {e}"
