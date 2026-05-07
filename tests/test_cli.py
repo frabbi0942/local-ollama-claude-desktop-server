@@ -265,3 +265,90 @@ def test_install_writes_config_AFTER_ollama_launch_to_avoid_overwrite(tmp_path):
     # And open_claude must come AFTER write_config, so Claude reads our URL.
     assert sequence.index("write_config") < sequence.index("open_claude"), \
         f"open_claude ran before write_config; ordering: {sequence}"
+
+
+def test_install_skips_ollama_launch_when_profile_already_bootstrapped(tmp_path):
+    """Once `Local State` etc. exist in Claude-3p/, install must not invoke
+    `ollama launch claude-desktop` — that would require OLLAMA_API_KEY for no
+    benefit, since the profile is already initialized."""
+    from unittest.mock import patch
+    runner = CliRunner()
+    base = tmp_path / "Claude-3p"
+    la_base = tmp_path / "LaunchAgents"
+    # Pretend Claude has already initialized the profile.
+    base.mkdir(parents=True)
+    (base / "Local State").write_text("{}")
+
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.run_ollama_launch_3p") as ollama, \
+         patch("cdo.cli.installer.open_claude_app"), \
+         patch("cdo.cli.installer.load_launch_agent"):
+        result = runner.invoke(main, [
+            "install",
+            "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base),
+            "--cdo-exec", "/usr/local/bin/cdo",
+        ])
+    assert result.exit_code == 0, result.output
+    assert ollama.call_count == 0, "ollama launch must be skipped when bootstrapped"
+    assert "already bootstrapped" in result.output
+
+
+def test_install_calls_ollama_launch_when_profile_not_bootstrapped(tmp_path):
+    """Inverse: when the profile is empty, install MUST run ollama launch
+    to bootstrap 3P mode — there's no other way to set it up first time."""
+    from unittest.mock import patch
+    runner = CliRunner()
+    base = tmp_path / "Claude-3p"  # does not exist
+    la_base = tmp_path / "LaunchAgents"
+
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.run_ollama_launch_3p") as ollama, \
+         patch("cdo.cli.installer.open_claude_app"), \
+         patch("cdo.cli.installer.load_launch_agent"):
+        result = runner.invoke(main, [
+            "install",
+            "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base),
+            "--cdo-exec", "/usr/local/bin/cdo",
+        ])
+    assert result.exit_code == 0, result.output
+    assert ollama.call_count == 1
+
+
+def test_launch_command_skips_ollama_when_bootstrapped(tmp_path, monkeypatch):
+    """`cdo launch` should be a fast path — quit + reopen via --user-data-dir.
+    No ollama call, no config rewrite. Just relaunch in 3P mode."""
+    from unittest.mock import patch
+    from cdo.installer import Claude3pPaths as RealPaths
+    base = tmp_path / "Claude-3p"
+    base.mkdir(parents=True)
+    (base / "Local State").write_text("{}")
+    fixed = RealPaths(base_dir=base)
+
+    monkeypatch.setattr("cdo.cli.installer.Claude3pPaths", lambda: fixed)
+    runner = CliRunner()
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.run_ollama_launch_3p") as ollama, \
+         patch("cdo.cli.installer.write_claude3p_config") as wcfg, \
+         patch("cdo.cli.installer.open_claude_app") as open_app:
+        result = runner.invoke(main, ["launch"])
+    assert result.exit_code == 0, result.output
+    assert ollama.call_count == 0
+    assert wcfg.call_count == 0
+    assert open_app.call_count == 1
+
+
+def test_launch_command_errors_when_profile_not_bootstrapped(tmp_path, monkeypatch):
+    """If the 3P profile was never bootstrapped, `cdo launch` should fail
+    with a clear instruction rather than try the ollama dance."""
+    from cdo.installer import Claude3pPaths as RealPaths
+    base = tmp_path / "Claude-3p"  # missing
+    fixed = RealPaths(base_dir=base)
+
+    monkeypatch.setattr("cdo.cli.installer.Claude3pPaths", lambda: fixed)
+    runner = CliRunner()
+    result = runner.invoke(main, ["launch"])
+    assert result.exit_code != 0
+    assert "not bootstrapped" in result.output
+    assert "cdo install --launch" in result.output

@@ -55,6 +55,33 @@ def remove_claude3p_config(paths: Claude3pPaths) -> None:
         shutil.rmtree(paths.base_dir)
 
 
+# These files are written by Claude.app the first time it runs in 3P mode
+# and are evidence that bootstrap has already happened. If any one of them
+# exists, we can skip the `ollama launch claude-desktop` call (which now
+# requires OLLAMA_API_KEY) and just reopen Claude with --user-data-dir.
+_BOOTSTRAP_MARKERS = ("Local State", "Cookies", "Preferences")
+
+
+def is_claude3p_bootstrapped(paths: Claude3pPaths) -> bool:
+    """Return True if Claude.app has previously initialized the 3P profile.
+
+    The 3P bootstrap (via `ollama launch claude-desktop`) writes the gateway
+    config AND relaunches Claude pointing at the alternate user-data-dir.
+    Claude on first launch then writes Electron state files (Local State,
+    Cookies, Preferences) into that directory. The presence of any of those
+    files means subsequent launches can use --user-data-dir directly without
+    re-running the ollama bootstrap.
+
+    Returns False if the directory is missing or contains only our own config
+    files (i.e. cdo wrote the gateway config but Claude never opened it).
+    """
+    if not paths.base_dir.exists():
+        return False
+    return any(
+        (paths.base_dir / marker).exists() for marker in _BOOTSTRAP_MARKERS
+    )
+
+
 import subprocess
 
 _LAUNCH_AGENT_LABEL = "com.cdo.proxy"

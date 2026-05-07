@@ -149,3 +149,34 @@ def test_open_claude_app_omits_user_data_dir_by_default():
     args, _ = run.call_args_list[0]
     cmd = args[0]
     assert cmd == ["open", "-a", "Claude"]
+
+
+def test_is_claude3p_bootstrapped_false_when_dir_missing(tmp_path: Path):
+    from cdo.installer import is_claude3p_bootstrapped
+    paths = Claude3pPaths(base_dir=tmp_path / "nonexistent")
+    assert is_claude3p_bootstrapped(paths) is False
+
+
+def test_is_claude3p_bootstrapped_false_when_only_our_config(tmp_path: Path):
+    """Our gateway config alone is NOT a bootstrap signal — Claude needs to
+    have written its own Electron state files for the profile to be ready."""
+    from cdo.installer import is_claude3p_bootstrapped
+    paths = Claude3pPaths(base_dir=tmp_path / "Claude-3p")
+    write_claude3p_config(paths, gateway_url="http://x", gateway_api_key="cdo")
+    assert is_claude3p_bootstrapped(paths) is False
+
+
+def test_is_claude3p_bootstrapped_true_when_local_state_exists(tmp_path: Path):
+    from cdo.installer import is_claude3p_bootstrapped
+    paths = Claude3pPaths(base_dir=tmp_path / "Claude-3p")
+    paths.base_dir.mkdir(parents=True)
+    (paths.base_dir / "Local State").write_text("{}")
+    assert is_claude3p_bootstrapped(paths) is True
+
+
+def test_is_claude3p_bootstrapped_true_when_cookies_exists(tmp_path: Path):
+    from cdo.installer import is_claude3p_bootstrapped
+    paths = Claude3pPaths(base_dir=tmp_path / "Claude-3p")
+    paths.base_dir.mkdir(parents=True)
+    (paths.base_dir / "Cookies").write_text("")
+    assert is_claude3p_bootstrapped(paths) is True
