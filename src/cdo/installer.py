@@ -63,7 +63,13 @@ def write_claude3p_config(
     if managed_mcp_servers:
         cfg["managedMcpServers"] = managed_mcp_servers
     paths.config_file.write_text(json.dumps(cfg, indent=2))
-    meta = {"entries": [_CONFIG_UUID]}
+    # Claude reads `_meta.json` and plucks `appliedId` (a UUID matching one of
+    # the *.json files in configLibrary/). Discovered via reverse-engineering
+    # — see `TWr()` in app.asar/.vite/build/index.js. Writing `entries: [...]`
+    # (our previous format) was silently ignored, causing 3P mode to fail
+    # to activate because `bWr()` got an empty config and treated source as
+    # "none".
+    meta = {"appliedId": _CONFIG_UUID}
     paths.meta_file.write_text(json.dumps(meta))
 
 

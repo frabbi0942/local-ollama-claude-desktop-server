@@ -24,7 +24,8 @@ def test_write_claude3p_config_creates_files(tmp_path: Path):
     assert body["inferenceGatewayApiKey"] == "cdo"
     assert body["disableDeploymentModeChooser"] is True
     meta = json.loads(meta_file.read_text())
-    assert meta == {"entries": ["00000000-0000-4000-8000-000000000114"]}
+    # Claude reads `appliedId` (not `entries`!) — see TWr() in app.asar.
+    assert meta == {"appliedId": "00000000-0000-4000-8000-000000000114"}
 
 
 def test_write_claude3p_config_idempotent(tmp_path: Path):
