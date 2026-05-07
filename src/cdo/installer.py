@@ -239,3 +239,43 @@ def wait_for_3p_bootstrap(
             return True
         time.sleep(poll_interval)
     return False
+
+
+def write_mcp_config(
+    paths: Claude3pPaths, *, server_name: str, command: str,
+    env: dict[str, str],
+) -> None:
+    """Write or merge an MCP server entry into Claude-3p's mcp.json.
+
+    Format follows Anthropic's MCP spec:
+        {"mcpServers": {"<name>": {"command": "...", "env": {...}}}}
+
+    Idempotent: re-running with the same `server_name` updates that entry
+    without affecting other entries.
+    """
+    paths.base_dir.mkdir(parents=True, exist_ok=True)
+    cfg_file = paths.base_dir / "mcp.json"
+    existing: dict = {}
+    if cfg_file.exists():
+        try:
+            existing = json.loads(cfg_file.read_text())
+        except (ValueError, OSError):
+            existing = {}
+    servers = existing.setdefault("mcpServers", {})
+    servers[server_name] = {"command": command, "env": env}
+    cfg_file.write_text(json.dumps(existing, indent=2))
+
+
+def remove_mcp_config_entry(paths: Claude3pPaths, *, server_name: str) -> None:
+    """Drop a single MCP server entry from mcp.json. No-op if absent."""
+    cfg_file = paths.base_dir / "mcp.json"
+    if not cfg_file.exists():
+        return
+    try:
+        existing = json.loads(cfg_file.read_text())
+    except (ValueError, OSError):
+        return
+    servers = existing.get("mcpServers", {})
+    if server_name in servers:
+        del servers[server_name]
+        cfg_file.write_text(json.dumps(existing, indent=2))
