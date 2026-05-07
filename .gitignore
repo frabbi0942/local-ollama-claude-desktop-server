@@ -11,7 +11,7 @@ htmlcov/
 dist/
 build/
 *.log
-
+.claude/
 .DS_Store
 .idea/
 .vscode/

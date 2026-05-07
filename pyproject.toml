@@ -1,9 +1,23 @@
 [project]
 name = "claude-desktop-ollama"
-version = "0.1.0a0"
-description = "Run Claude Desktop on local Ollama models"
+version = "0.2.2a0"
+description = "Run Claude Desktop on local Ollama models — open-source replacement for ollama launch claude-desktop, with real Cowork web search via camofox-browser"
 requires-python = ">=3.11"
+readme = "README.md"
 license = {text = "Apache-2.0"}
+keywords = ["ollama", "claude", "anthropic", "claude-desktop", "local-llm", "mcp", "cowork", "proxy"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: Proxy Servers",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "fastapi>=0.110",
     "httpx>=0.27",
@@ -15,6 +29,13 @@ dependencies = [
     "click>=8.1",
     "mcp>=1.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/frabbi0942/cdo"
+Repository = "https://github.com/frabbi0942/cdo"
+Documentation = "https://github.com/frabbi0942/cdo/tree/main/docs"
+Issues = "https://github.com/frabbi0942/cdo/issues"
+Changelog = "https://github.com/frabbi0942/cdo/blob/main/CHANGELOG.md"
 
 [project.scripts]
 cdo = "cdo.cli:main"

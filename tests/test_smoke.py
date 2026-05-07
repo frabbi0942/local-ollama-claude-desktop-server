@@ -1,5 +1,8 @@
+import re
+
 import cdo
 
 
 def test_package_importable():
-    assert cdo.__version__ == "0.1.0a0"
+    assert re.match(r"^\d+\.\d+\.\d+(?:a\d+|b\d+|rc\d+)?$", cdo.__version__), \
+        f"unexpected version format: {cdo.__version__}"
