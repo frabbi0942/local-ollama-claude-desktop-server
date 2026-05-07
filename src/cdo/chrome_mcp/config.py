@@ -4,16 +4,20 @@ MCP launcher (or by the LaunchAgent .plist if running in SSE mode)."""
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+
+from pydantic import BaseModel
 
 
-@dataclass(frozen=True)
-class ChromeConfig:
+class ChromeConfig(BaseModel):
     """Connection settings for Chrome's DevTools Protocol endpoint.
 
+    Defaults are local-dev sensible. Overrides come via env vars:
+      - CDO_CHROME_MCP_CDP_URL          (default http://localhost:9222)
+      - CDO_CHROME_MCP_CONNECT_TIMEOUT  (seconds, default 5)
+
     cdp_url: HTTP base for CDP REST endpoints (`/json/version`, `/json`,
-        `/json/new`, `/json/close`). The websocket URLs for individual
-        targets are returned by these REST endpoints.
+        `/json/new`, `/json/close`). Per-target websocket URLs are
+        returned by these REST endpoints.
     connect_timeout: max seconds to wait for HTTP requests + websocket
         upgrades to Chrome before failing the tool call.
     """
@@ -24,7 +28,8 @@ class ChromeConfig:
     @classmethod
     def from_env(cls) -> "ChromeConfig":
         return cls(
-            cdp_url=os.environ.get("CDO_CHROME_MCP_CDP_URL", cls.cdp_url),
+            cdp_url=os.environ.get("CDO_CHROME_MCP_CDP_URL",
+                                   "http://localhost:9222"),
             connect_timeout=float(os.environ.get(
-                "CDO_CHROME_MCP_CONNECT_TIMEOUT", cls.connect_timeout)),
+                "CDO_CHROME_MCP_CONNECT_TIMEOUT", "5.0")),
         )
