@@ -165,26 +165,29 @@ class CdpClient:
             await asyncio.sleep(0.1)
 
     async def get_dom(self, ws_url: str) -> str:
-        """Return the page's outerHTML.
+        """Return the page's full outerHTML as a string.
 
-        Sequence: Page.enable (so DOM events are available), then
-        DOM.getDocument (returns root nodeId), then DOM.getOuterHTML
-        on that root.
+        Implementation note: we use Runtime.evaluate to read
+        `document.documentElement.outerHTML` in one round-trip rather
+        than the natural CDP sequence (DOM.getDocument → root nodeId →
+        DOM.getOuterHTML). The reason is that CDP nodeIds are
+        per-WebSocket-session, but our `send_command` opens a fresh
+        socket per call — so a nodeId from one call is invalid in the
+        next. Runtime.evaluate has no such session-bound state: the JS
+        result is serialized eagerly and returned by value.
         """
         await self._wait_for_load(ws_url)
-        await self.send_command(ws_url, "Page.enable")
-        doc = await self.send_command(ws_url, "DOM.getDocument")
-        node_id = doc.get("root", {}).get("nodeId")
-        if node_id is None:
+        html = await self.evaluate(
+            ws_url, "document.documentElement.outerHTML")
+        if html is None:
             raise CdpError(
-                f"DOM.getDocument response missing root.nodeId: {doc!r}")
-        result = await self.send_command(
-            ws_url, "DOM.getOuterHTML", {"nodeId": node_id})
-        outer_html = result.get("outerHTML")
-        if outer_html is None:
+                "Runtime.evaluate(document.documentElement.outerHTML) "
+                "returned null — page may not have a DOM yet")
+        if not isinstance(html, str):
             raise CdpError(
-                f"DOM.getOuterHTML response missing outerHTML: {result!r}")
-        return outer_html
+                f"Runtime.evaluate returned non-string DOM: "
+                f"{type(html).__name__}")
+        return html
 
     async def screenshot(self, ws_url: str) -> bytes:
         """Capture the current viewport as a PNG, return raw bytes."""

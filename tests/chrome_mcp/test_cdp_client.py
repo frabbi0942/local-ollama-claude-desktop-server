@@ -302,39 +302,39 @@ async def test_send_command_wraps_malformed_json_as_cdp_error(client):
             await client.send_command("ws://x/abc", "Test.method")
 
 
-async def test_get_dom_calls_correct_cdp_sequence(client, monkeypatch):
-    """get_dom should: _wait_for_load (Runtime.evaluate until complete),
-    Page.enable, DOM.getDocument (returns root nodeId),
-    DOM.getOuterHTML (returns the html string)."""
+async def test_get_dom_uses_runtime_evaluate(client, monkeypatch):
+    """get_dom should NOT use the DOM.getDocument + DOM.getOuterHTML
+    sequence — those return per-session nodeIds that don't survive our
+    fresh-websocket-per-call architecture. Instead it uses Runtime.evaluate
+    on document.documentElement.outerHTML."""
     captured = []
+
+    # First call: _wait_for_load probes readyState.
+    # Second call: read outerHTML.
+    states = ["complete"]  # ready immediately
 
     async def fake_send(self, ws_url, method, params=None):
         captured.append((method, params))
         if method == "Runtime.evaluate":
-            return {"result": {"value": "complete"}}
-        if method == "Page.enable":
-            return {}
-        if method == "DOM.getDocument":
-            return {"root": {"nodeId": 1}}
-        if method == "DOM.getOuterHTML":
-            assert params == {"nodeId": 1}
-            return {"outerHTML": "<html><body>hi</body></html>"}
-        raise AssertionError(f"unexpected method {method}")
+            expr = params.get("expression", "") if params else ""
+            if expr == "document.readyState":
+                value = states.pop(0) if states else "complete"
+                return {"result": {"value": value}}
+            if "outerHTML" in expr:
+                return {"result": {"value": "<html><body>hi</body></html>"}}
+        raise AssertionError(f"unexpected method/params: {method} {params}")
 
     monkeypatch.setattr(CdpClient, "send_command", fake_send)
     html = await client.get_dom("ws://x/abc")
 
     assert html == "<html><body>hi</body></html>"
     methods = [m for m, _ in captured]
-    # Runtime.evaluate is called by _wait_for_load before the CDP sequence
-    assert "Runtime.evaluate" in methods
-    assert "Page.enable" in methods
-    assert "DOM.getDocument" in methods
-    assert "DOM.getOuterHTML" in methods
-    # Order: wait first, then DOM sequence
-    re_idx = methods.index("Runtime.evaluate")
-    pe_idx = methods.index("Page.enable")
-    assert re_idx < pe_idx
+    # All calls must be Runtime.evaluate — no DOM.* methods.
+    assert all(m == "Runtime.evaluate" for m in methods), methods
+    # Was called for both readyState and outerHTML
+    expressions = [p.get("expression", "") for _, p in captured]
+    assert any(e == "document.readyState" for e in expressions)
+    assert any("outerHTML" in e for e in expressions)
 
 
 async def test_screenshot_decodes_base64(client, monkeypatch):
@@ -384,33 +384,39 @@ async def test_evaluate_returns_none_for_unserializable(client, monkeypatch):
     assert out is None
 
 
-async def test_get_dom_raises_cdp_error_if_root_missing(client, monkeypatch):
+async def test_get_dom_raises_cdp_error_if_outer_html_null(client, monkeypatch):
+    """If the page has no DOM yet (e.g. blank tab), Runtime.evaluate
+    returns null. get_dom should surface that as a CdpError instead
+    of returning the literal string 'null'."""
     from cdo.chrome_mcp.cdp_client import CdpError
 
     async def fake_send(self, ws_url, method, params=None):
         if method == "Runtime.evaluate":
-            return {"result": {"value": "complete"}}
-        if method == "Page.enable":
-            return {}
-        if method == "DOM.getDocument":
-            return {"root": {}}  # no nodeId
+            expr = params.get("expression", "") if params else ""
+            if expr == "document.readyState":
+                return {"result": {"value": "complete"}}
+            # outerHTML evaluates to null on a page with no DOM
+            return {"result": {"type": "object", "subtype": "null"}}
         raise AssertionError
     monkeypatch.setattr(CdpClient, "send_command", fake_send)
-    with pytest.raises(CdpError, match="missing root.nodeId"):
+    with pytest.raises(CdpError, match="returned null"):
         await client.get_dom("ws://x/abc")
 
 
-async def test_get_dom_raises_cdp_error_if_outer_html_missing(client, monkeypatch):
+async def test_get_dom_raises_cdp_error_on_non_string_result(client, monkeypatch):
+    """If Runtime.evaluate somehow returns a non-string (e.g. a number),
+    get_dom should reject it rather than coerce."""
     from cdo.chrome_mcp.cdp_client import CdpError
 
     async def fake_send(self, ws_url, method, params=None):
-        if method == "Runtime.evaluate": return {"result": {"value": "complete"}}
-        if method == "Page.enable": return {}
-        if method == "DOM.getDocument": return {"root": {"nodeId": 1}}
-        if method == "DOM.getOuterHTML": return {}  # no outerHTML
+        if method == "Runtime.evaluate":
+            expr = params.get("expression", "") if params else ""
+            if expr == "document.readyState":
+                return {"result": {"value": "complete"}}
+            return {"result": {"value": 42}}  # weird, but possible
         raise AssertionError
     monkeypatch.setattr(CdpClient, "send_command", fake_send)
-    with pytest.raises(CdpError, match="missing outerHTML"):
+    with pytest.raises(CdpError, match="non-string DOM"):
         await client.get_dom("ws://x/abc")
 
 
@@ -429,29 +435,31 @@ async def test_screenshot_raises_cdp_error_if_data_missing(client, monkeypatch):
 
 
 async def test_get_dom_waits_for_document_ready(client, monkeypatch):
-    """get_dom should poll readyState before reading DOM, so
+    """get_dom should poll readyState before reading the DOM, so
     fast-loading pages with stale initial state don't return empty."""
-    states = ["loading", "interactive", "complete"]
-    captured_methods = []
+    # readyState progression, then the outerHTML read.
+    state_responses = ["loading", "interactive", "complete"]
+    captured_expressions = []
 
     async def fake_send(self, ws_url, method, params=None):
-        captured_methods.append(method)
         if method == "Runtime.evaluate":
-            return {"result": {"value": states.pop(0) if states else "complete"}}
-        if method == "Page.enable":
-            return {}
-        if method == "DOM.getDocument":
-            return {"root": {"nodeId": 1}}
-        if method == "DOM.getOuterHTML":
-            return {"outerHTML": "<html>ready</html>"}
-        return {}
+            expr = params.get("expression", "") if params else ""
+            captured_expressions.append(expr)
+            if expr == "document.readyState":
+                value = state_responses.pop(0) if state_responses else "complete"
+                return {"result": {"value": value}}
+            if "outerHTML" in expr:
+                return {"result": {"value": "<html>ready</html>"}}
+        raise AssertionError(f"unexpected method/params: {method} {params}")
 
     monkeypatch.setattr(CdpClient, "send_command", fake_send)
     html = await client.get_dom("ws://x/abc")
     assert html == "<html>ready</html>"
-    # Should have polled at least 3 times (loading, interactive, complete)
-    runtime_evals = [m for m in captured_methods if m == "Runtime.evaluate"]
-    assert len(runtime_evals) >= 3
+    # readyState polled at least 3 times before the outerHTML read
+    rs_count = captured_expressions.count("document.readyState")
+    assert rs_count >= 3
+    # outerHTML happens AFTER readyState=complete
+    assert "outerHTML" in captured_expressions[-1]
 
 
 async def test_get_dom_proceeds_on_load_timeout(client, monkeypatch):
@@ -459,13 +467,11 @@ async def test_get_dom_proceeds_on_load_timeout(client, monkeypatch):
     return (silently) so the caller gets whatever DOM exists."""
     async def fake_send(self, ws_url, method, params=None):
         if method == "Runtime.evaluate":
-            return {"result": {"value": "loading"}}
-        if method == "Page.enable":
-            return {}
-        if method == "DOM.getDocument":
-            return {"root": {"nodeId": 1}}
-        if method == "DOM.getOuterHTML":
-            return {"outerHTML": "<html>partial</html>"}
+            expr = params.get("expression", "") if params else ""
+            if expr == "document.readyState":
+                return {"result": {"value": "loading"}}
+            if "outerHTML" in expr:
+                return {"result": {"value": "<html>partial</html>"}}
         return {}
 
     # Force a tiny timeout so the test is fast
