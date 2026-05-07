@@ -100,7 +100,13 @@ async def _run_async(cfg: Config) -> int:
 
 
 def _mcp_health_checks(httpx_module) -> None:
-    """Probe the three MCP SSE endpoints. Informational only."""
+    """Probe the three MCP SSE endpoints. Informational only.
+
+    SSE endpoints stream forever — we cannot use a plain `httpx.get`
+    because it would wait for the server to close the connection and
+    time out. Instead we open the stream, read the response headers,
+    confirm 200 + text/event-stream, then close immediately.
+    """
     for name, port, hint in (
         ("cdo-web-mcp",    9378, "camofox-browser must be running for tools to work"),
         ("cdo-chrome-mcp", 9379, "start Chrome with --remote-debugging-port=9222"),
@@ -108,13 +114,20 @@ def _mcp_health_checks(httpx_module) -> None:
     ):
         url = f"http://127.0.0.1:{port}/sse"
         try:
-            r = httpx_module.get(
-                url, timeout=2.0,
-                headers={"Accept": "text/event-stream"})
-            if r.status_code == 200:
-                click.echo(f"✓ {name} SSE on :{port} reachable — {hint}")
-            else:
-                click.echo(f"ℹ {name} on :{port} returned {r.status_code}")
+            with httpx_module.stream(
+                "GET", url, timeout=2.0,
+                headers={"Accept": "text/event-stream"},
+            ) as r:
+                ct = r.headers.get("content-type", "")
+                if r.status_code == 200 and "text/event-stream" in ct:
+                    click.echo(f"✓ {name} SSE on :{port} reachable — {hint}")
+                elif r.status_code == 200:
+                    click.echo(
+                        f"ℹ {name} on :{port} answered 200 but "
+                        f"content-type is {ct!r} (not text/event-stream)")
+                else:
+                    click.echo(
+                        f"ℹ {name} on :{port} returned {r.status_code}")
         except Exception:
             click.echo(
                 f"ℹ {name} on :{port} unreachable — "

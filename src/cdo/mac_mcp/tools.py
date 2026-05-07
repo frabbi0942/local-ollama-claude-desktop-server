@@ -128,13 +128,25 @@ async def mac_open_app(app_name: str) -> str:
 
 @mcp.tool()
 async def mac_open_url(url: str) -> str:
-    """Open a URL in the default browser.
+    """Launch a URL in the user's default browser. CANNOT read the page.
+
+    USE THIS ONLY when the user EXPLICITLY wants a URL launched in their
+    browser without needing the page contents back — e.g. "open my
+    GitHub notifications", "open this video for me to watch".
+
+    DO NOT USE FOR:
+      - "look up <X> on <site>" / "find <X> on the web"
+      - "what does <site> say about <X>"
+      - any task where you need to READ the page — use `chrome_navigate`
+        for that (returns rendered DOM) or `web_search` for searches.
+
+    `mac_open_url` returns immediately after launching — it has no way
+    to capture what's on the page, no DOM, no text, no screenshot.
 
     Only http(s) URLs against public hosts are accepted. Loopback
-    (127.0.0.0/8, ::1), link-local (169.254.0.0/16), private RFC1918
-    ranges (10/8, 172.16/12, 192.168/16), and unspecified addresses
-    (0.0.0.0) are rejected — opening browser tabs at internal services
-    can leak credentials or trigger unauthenticated calls.
+    (127.0.0.0/8, ::1), link-local (169.254.0.0/16), RFC1918 private
+    ranges (10/8, 172.16/12, 192.168/16), and unspecified (0.0.0.0)
+    are rejected to prevent prompt-injected access to local services.
     """
     if not (url.startswith("http://") or url.startswith("https://")):
         return f"url scheme rejected (only http/https allowed): {url}"

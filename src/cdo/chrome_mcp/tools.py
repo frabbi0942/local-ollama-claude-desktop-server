@@ -25,18 +25,30 @@ def _connection_error(detail: object) -> str:
 
 @mcp.tool()
 async def chrome_navigate(url: str) -> str:
-    """Open URL in a new Chrome tab, return the rendered DOM (HTML), close.
+    """Open a webpage in the user's Chrome and return what's actually on it.
 
-    Use when you want page content reflecting JavaScript execution
-    (SPAs, dynamic content). For static HTML, plain HTTP fetching is
-    cheaper.
+    USE THIS FOR:
+      - "look up <topic>" / "what does <site> say about <topic>"
+      - "find today's <scores/news/prices> on <site>"
+      - reading the live state of a page (after JavaScript runs)
+      - inspecting what's rendered in the user's REAL browser
+
+    PREFER THIS over `mac_open_url` when you need the page content —
+    `mac_open_url` only launches a URL with no way to read what's there.
+    PREFER THIS over plain HTTP fetching when the site is a JavaScript
+    SPA (React/Vue/etc.) — plain HTTP returns the bootstrap HTML,
+    not what the user actually sees.
+
+    The tab opens in the user's Chrome (real cookies, real logged-in
+    sessions, real fingerprint), waits for `document.readyState === "complete"`,
+    captures the rendered DOM, then closes.
 
     Args:
-        url: Full URL to navigate to (http:// or https://).
+        url: Full URL (http:// or https://).
 
     Returns:
-        The page's outerHTML, or an error message if Chrome isn't
-        reachable.
+        The page's outerHTML, or a string error message if Chrome isn't
+        reachable on its DevTools port.
     """
     try:
         tab = await client.new_tab(url)
@@ -55,8 +67,17 @@ async def chrome_navigate(url: str) -> str:
 
 @mcp.tool()
 async def chrome_screenshot(url: str) -> str:
-    """Open URL in a new tab, capture a PNG screenshot, return as a
-    data URL (data:image/png;base64,...). Tab is closed afterward.
+    """Take a screenshot of a webpage as the user's Chrome renders it.
+
+    USE THIS FOR:
+      - "show me what <site> looks like"
+      - capturing visual state (charts, layouts, complex pages where
+        DOM text isn't enough)
+      - debugging visual rendering issues
+
+    The screenshot reflects the user's real Chrome (their fonts, their
+    extensions if any, their logged-in state). Returns a data URL
+    (data:image/png;base64,...).
     """
     try:
         tab = await client.new_tab(url)
