@@ -263,6 +263,177 @@ def unload_web_mcp_launch_agent(paths: WebMcpLaunchAgentPaths) -> None:
         )
 
 
+_CHROME_MCP_LAUNCH_AGENT_LABEL = "com.cdo.chrome-mcp"
+
+
+@dataclass
+class ChromeMcpLaunchAgentPaths:
+    """Filesystem layout for the cdo-chrome-mcp LaunchAgent .plist.
+
+    Mirrors WebMcpLaunchAgentPaths. The cdo-chrome-mcp server runs as
+    SSE on 127.0.0.1:9379 (default) and is registered with Claude
+    Desktop via the gateway config's `managedMcpServers` array.
+    """
+
+    base_dir: Path = field(default_factory=_default_launch_agent_dir)
+
+    @property
+    def plist_file(self) -> Path:
+        return self.base_dir / f"{_CHROME_MCP_LAUNCH_AGENT_LABEL}.plist"
+
+
+def write_chrome_mcp_launch_agent(
+    paths: ChromeMcpLaunchAgentPaths, *, cdo_chrome_mcp_exec_path: str,
+    port: int = 9379,
+) -> None:
+    """Write a LaunchAgent .plist that runs cdo-chrome-mcp as SSE on `port`.
+
+    The Claude Desktop enterprise config's `managedMcpServers` field
+    accepts only REMOTE MCP (URL-based, http/sse transport). To make
+    cdo-chrome-mcp reachable that way, we run it as a long-lived SSE
+    server on 127.0.0.1:port via launchd.
+    """
+    paths.base_dir.mkdir(parents=True, exist_ok=True)
+    log_dir = Path.home() / "Library" / "Logs" / "cdo"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    plist = f"""\
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{_CHROME_MCP_LAUNCH_AGENT_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{cdo_chrome_mcp_exec_path}</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>CDO_CHROME_MCP_TRANSPORT</key>
+        <string>sse</string>
+        <key>CDO_CHROME_MCP_PORT</key>
+        <string>{port}</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>{log_dir}/chrome-mcp.log</string>
+    <key>StandardErrorPath</key>
+    <string>{log_dir}/chrome-mcp.err.log</string>
+</dict>
+</plist>
+"""
+    paths.plist_file.write_text(plist)
+
+
+def remove_chrome_mcp_launch_agent(paths: ChromeMcpLaunchAgentPaths) -> None:
+    """Remove the cdo-chrome-mcp LaunchAgent .plist. No-op if absent."""
+    if paths.plist_file.exists():
+        paths.plist_file.unlink()
+
+
+def load_chrome_mcp_launch_agent(paths: ChromeMcpLaunchAgentPaths) -> None:
+    """Load the cdo-chrome-mcp LaunchAgent (start now, run at login)."""
+    subprocess.run(
+        ["launchctl", "load", "-w", str(paths.plist_file)], check=False,
+    )
+
+
+def unload_chrome_mcp_launch_agent(paths: ChromeMcpLaunchAgentPaths) -> None:
+    """Unload the cdo-chrome-mcp LaunchAgent. No-op if not loaded."""
+    if paths.plist_file.exists():
+        subprocess.run(
+            ["launchctl", "unload", "-w", str(paths.plist_file)], check=False,
+        )
+
+
+_MAC_MCP_LAUNCH_AGENT_LABEL = "com.cdo.mac-mcp"
+
+
+@dataclass
+class MacMcpLaunchAgentPaths:
+    """Filesystem layout for the cdo-mac-mcp LaunchAgent .plist.
+
+    Mirrors WebMcpLaunchAgentPaths and ChromeMcpLaunchAgentPaths.
+    cdo-mac-mcp runs as SSE on 127.0.0.1:9380 (default) in safe mode
+    — no DANGER_MODE flag is written into the plist.
+    """
+
+    base_dir: Path = field(default_factory=_default_launch_agent_dir)
+
+    @property
+    def plist_file(self) -> Path:
+        return self.base_dir / f"{_MAC_MCP_LAUNCH_AGENT_LABEL}.plist"
+
+
+def write_mac_mcp_launch_agent(
+    paths: MacMcpLaunchAgentPaths, *, cdo_mac_mcp_exec_path: str,
+    port: int = 9380,
+) -> None:
+    """Write a LaunchAgent .plist that runs cdo-mac-mcp as SSE on `port`.
+
+    Safe-mode by default — CDO_MAC_MCP_DANGER_MODE is not set in the
+    plist's environment, so the server starts with the read/notification
+    /open allowlist only.
+    """
+    paths.base_dir.mkdir(parents=True, exist_ok=True)
+    log_dir = Path.home() / "Library" / "Logs" / "cdo"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    plist = f"""\
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{_MAC_MCP_LAUNCH_AGENT_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{cdo_mac_mcp_exec_path}</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>CDO_MAC_MCP_TRANSPORT</key>
+        <string>sse</string>
+        <key>CDO_MAC_MCP_PORT</key>
+        <string>{port}</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>{log_dir}/mac-mcp.log</string>
+    <key>StandardErrorPath</key>
+    <string>{log_dir}/mac-mcp.err.log</string>
+</dict>
+</plist>
+"""
+    paths.plist_file.write_text(plist)
+
+
+def remove_mac_mcp_launch_agent(paths: MacMcpLaunchAgentPaths) -> None:
+    """Remove the cdo-mac-mcp LaunchAgent .plist. No-op if absent."""
+    if paths.plist_file.exists():
+        paths.plist_file.unlink()
+
+
+def load_mac_mcp_launch_agent(paths: MacMcpLaunchAgentPaths) -> None:
+    """Load the cdo-mac-mcp LaunchAgent (start now, run at login)."""
+    subprocess.run(
+        ["launchctl", "load", "-w", str(paths.plist_file)], check=False,
+    )
+
+
+def unload_mac_mcp_launch_agent(paths: MacMcpLaunchAgentPaths) -> None:
+    """Unload the cdo-mac-mcp LaunchAgent. No-op if not loaded."""
+    if paths.plist_file.exists():
+        subprocess.run(
+            ["launchctl", "unload", "-w", str(paths.plist_file)], check=False,
+        )
+
+
 def quit_claude_app() -> None:
     """Quit Claude.app via osascript; fall back to pkill on failure."""
     try:

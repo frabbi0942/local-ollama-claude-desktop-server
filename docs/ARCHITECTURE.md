@@ -5,65 +5,69 @@ How the pieces fit together.
 ## Component overview
 
 ```
-┌──────────────────────────────────────────────────────────────────────┐
-│                     Claude Desktop (3P mode)                          │
-│                  --user-data-dir=Claude-3p/                           │
-│                                                                       │
-│   Reads:  Claude-3p/configLibrary/_meta.json   { appliedId: ... }    │
-│           Claude-3p/configLibrary/<UUID>.json  enterprise config     │
-└──────────────────┬─────────────────────────┬─────────────────────────┘
-                   │                          │
-                   │ Anthropic Messages API   │ MCP-over-SSE
-                   │ (POST /v1/messages,      │ (GET /sse,
-                   │  GET /v1/models)         │  POST /messages/?session_id=…)
-                   ▼                          ▼
-        ┌────────────────────┐      ┌─────────────────────┐
-        │  cdo (proxy)       │      │  cdo-web-mcp        │
-        │  127.0.0.1:4000    │      │  127.0.0.1:9378/sse │
-        │                    │      │                     │
-        │  - alias resolve   │      │  Tools:             │
-        │  - tool translate  │      │   - web_search      │
-        │  - sanitizer       │      │   - fetch_page      │
-        │  - SSE framing     │      │   - screenshot      │
-        └─────────┬──────────┘      └──────────┬──────────┘
-                  │                             │
-                  │ Ollama /api/chat            │ HTTP REST
-                  │ (streaming JSON-line)       │
-                  ▼                             ▼
-        ┌────────────────────┐      ┌─────────────────────┐
-        │  Ollama            │      │  camofox-browser    │
-        │  127.0.0.1:11434   │      │  127.0.0.1:9377     │
-        │                    │      │                     │
-        │  Local models:     │      │  Tabs API:          │
-        │   qwen3:32b        │      │   /tabs/open        │
-        │   gemma3:12b       │      │   /tabs/{id}/...    │
-        │   llama3.x         │      │   ↓                 │
-        │   ...              │      │   Camoufox Firefox  │
-        └────────────────────┘      │   ↓                 │
-                                    │   Real internet     │
-                                    └─────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────┐
+│                          Claude Desktop (3P mode)                           │
+│                       --user-data-dir=Claude-3p/                            │
+│                                                                             │
+│   Reads:  Claude-3p/configLibrary/_meta.json     { appliedId: ... }        │
+│           Claude-3p/configLibrary/<UUID>.json    enterprise config          │
+│             ├── inferenceProvider: "gateway"                                │
+│             ├── inferenceGatewayBaseUrl: http://127.0.0.1:4000              │
+│             └── managedMcpServers: [cdo-web, cdo-chrome, cdo-mac]           │
+└──────┬──────────────┬──────────────────┬──────────────────┬─────────────────┘
+       │              │                  │                  │
+       │ Anthropic    │ MCP/SSE          │ MCP/SSE          │ MCP/SSE
+       │ Messages API │ (web tools)      │ (Chrome control) │ (macOS automation)
+       ▼              ▼                  ▼                  ▼
+   ┌──────────┐  ┌──────────────┐  ┌─────────────────┐  ┌─────────────────┐
+   │ cdo      │  │ cdo-web-mcp  │  │ cdo-chrome-mcp  │  │ cdo-mac-mcp     │
+   │ proxy    │  │ :9378/sse    │  │ :9379/sse       │  │ :9380/sse       │
+   │ :4000    │  │              │  │                 │  │ (safe mode)     │
+   │          │  │ • web_search │  │ • chrome_navi…  │  │ • mac_clipboard │
+   │ • alias  │  │ • fetch_page │  │ • chrome_dom    │  │ • mac_notif…    │
+   │ • trans- │  │ • screenshot │  │ • chrome_eval   │  │ • mac_open_app  │
+   │   late   │  │              │  │ • chrome_screen…│  │ • mac_open_url  │
+   │ • SSE    │  │              │  │ • chrome_list…  │  │ • mac_say       │
+   │   framing│  │              │  │ • chrome_open…  │  │ • mac_battery   │
+   └────┬─────┘  └──────┬───────┘  │ • chrome_close… │  │ • mac_screen    │
+        │               │           └────────┬────────┘  │ • mac_list_apps │
+        │ /api/chat     │ HTTP                │ CDP       │ • mac_frontmost│
+        ▼               ▼                     ▼           └────────┬────────┘
+  ┌──────────┐    ┌──────────────┐   ┌──────────────────┐          │
+  │ Ollama   │    │ camofox      │   │ Chrome           │          ▼
+  │ :11434   │    │ :9377        │   │ :9222 (DevTools) │   subprocess:
+  │          │    │              │   │                  │   osascript
+  │ qwen3:…  │    │ Camoufox     │   │ user's real      │   pbcopy/pbpaste
+  │ gemma3:… │    │ Firefox      │   │ browser session  │   open / say
+  │ llama:…  │    │ → internet   │   │ → internet       │   pmset
+  └──────────┘    └──────────────┘   └──────────────────┘   system_profiler
 ```
 
-Three local services (cdo proxy, cdo-web-mcp, camofox), two LaunchAgents (cdo proxy + cdo-web-mcp), one external Firefox process spawned by camofox.
+Five local services (cdo proxy + 3 MCP servers + camofox), four LaunchAgents (proxy + web-mcp + chrome-mcp + mac-mcp), one external Firefox process spawned by camofox, plus the user-managed Chrome with `--remote-debugging-port=9222`.
 
 ## Process model
 
-After `cdo install --launch`, four launchd-managed processes run:
+After `cdo install --launch`, five launchd-managed and external processes run:
 
 | Process              | Owner    | Listens on   | Purpose                              |
 |----------------------|----------|--------------|--------------------------------------|
-| `cdo serve`          | LaunchAgent `com.cdo.proxy`     | 127.0.0.1:4000 | FastAPI + httpx Anthropic↔Ollama proxy |
-| `cdo-web-mcp`        | LaunchAgent `com.cdo.web-mcp`   | 127.0.0.1:9378 | FastMCP SSE server, tool dispatcher  |
+| `cdo serve`          | LaunchAgent `com.cdo.proxy`        | 127.0.0.1:4000 | FastAPI + httpx Anthropic↔Ollama proxy |
+| `cdo-web-mcp`        | LaunchAgent `com.cdo.web-mcp`      | 127.0.0.1:9378 | FastMCP SSE server, web tools (camofox) |
+| `cdo-chrome-mcp`     | LaunchAgent `com.cdo.chrome-mcp`   | 127.0.0.1:9379 | FastMCP SSE server, Chrome tools (CDP)  |
+| `cdo-mac-mcp`        | LaunchAgent `com.cdo.mac-mcp`      | 127.0.0.1:9380 | FastMCP SSE server, macOS tools (osascript) |
 | Ollama               | (external — `ollama serve` or menu-bar app) | 127.0.0.1:11434 | Local model runtime               |
 | camofox-browser      | (external — `npm start` from camofox repo)  | 127.0.0.1:9377 | Anti-detect Firefox                  |
+| Chrome               | (user-launched — `--remote-debugging-port=9222`) | 127.0.0.1:9222 | DevTools Protocol endpoint            |
 
 Plus Claude.app itself, launched via `open -a Claude --args --user-data-dir=...Claude-3p`.
 
 LaunchAgent plists are installed at:
 - `~/Library/LaunchAgents/com.cdo.proxy.plist`
 - `~/Library/LaunchAgents/com.cdo.web-mcp.plist`
+- `~/Library/LaunchAgents/com.cdo.chrome-mcp.plist`
+- `~/Library/LaunchAgents/com.cdo.mac-mcp.plist`
 
-Both have `RunAtLoad: true` and `KeepAlive: true` — the proxy and MCP server start at login and respawn on crash.
+All have `RunAtLoad: true` and `KeepAlive: true` — the proxy and MCP servers start at login and respawn on crash.
 
 ## Request flow — text chat (Cowork)
 
@@ -166,15 +170,45 @@ It would be tempting to put browser automation inside the cdo proxy. We didn't, 
 
 3. **Independent lifecycle.** If camofox crashes, web tools fail but chat keeps working. If the proxy crashes, the LaunchAgent respawns it without taking the MCP server down.
 
-## Stateless design
+## Tier-B prompt injection (added v0.4.0a0)
 
-Both services are stateless across requests:
+The cdo proxy is a translator, not a transformer — but it has one important deviation: when a request comes in with any local MCP tool (`chrome_*`, `web_search`, `fetch_page`, `mac_*`) in its tools list, the proxy appends a **deployment-note system message** to the Ollama request before forwarding.
+
+```python
+# src/cdo/translate/request.py
+_LOCAL_TOOL_GUIDANCE = """
+DEPLOYMENT NOTE (cdo proxy injection):
+
+This Claude Desktop is running in 3P mode against a local Ollama model.
+The Anthropic Cloud "Claude in Chrome" / `tabs_context_mcp` / browser
+extension tools are NOT installed — they will FAIL with "extension
+isn't connected" errors. Do not call them.
+
+For browser/page tasks, use the local MCP tools:
+  - `chrome_navigate(url)` ...
+  ...
+""".strip()
+```
+
+This message gets prepended AFTER any Cowork-provided system prompt (so it has higher recency-weight in the model's tool-selection attention). Without it, local models trained on Anthropic-style prompts reach for `tabs_context_mcp` first, hit "extension isn't connected" twice, then fall back to local tools — wasting 1-2 turns per session.
+
+This is the only place cdo modifies the message stream. Everything else is straight pass-through.
+
+## Stateless design (with one exception)
+
+Most services are stateless across requests:
 
 - **cdo proxy** — Claude Desktop owns conversation history and resends it each turn. The proxy never persists session data. Tool-call IDs round-trip via a `toolu_` prefix instead of a server-side map.
 
 - **cdo-web-mcp** — Each tool call is open-tab → action → close-tab. No shared state between calls (other than the cached `userId` for camofox session isolation, which is just a constant string).
 
-This means crash-restart is safe: kill any process, the LaunchAgent respawns, and the next request just works. No state recovery, no migration headaches.
+- **cdo-mac-mcp** — Each subprocess invocation (osascript / pbcopy / open / say) is independent. No shared state.
+
+The exception: **cdo-chrome-mcp tabs persist** across calls. `chrome_navigate(url)` opens a tab and leaves it open in the user's Chrome (`--user-data-dir=~/.chrome-cdp`). Subsequent calls to `chrome_evaluate(url, ...)` or `chrome_screenshot(url)` for the SAME URL reuse the existing tab via a `list_tabs` → URL match. This was a deliberate UX choice in v0.4.0a0 — users who say "open X in chrome" expect to see the tab stay open, not flash and disappear, and a typical multi-step interaction (navigate → extract via JS → screenshot) shouldn't open three tabs.
+
+The reuse is best-effort and idempotent: if `list_tabs` fails or no URL matches, we fall back to `new_tab` and the tool still works. `chrome_open_tab` deliberately bypasses the reuse logic — it's the "I want a fresh tab regardless" tool.
+
+This means crash-restart of cdo-chrome-mcp is safe: tabs live in Chrome itself, not in our process. Kill chrome-mcp, the LaunchAgent respawns, list_tabs sees the existing tabs, reuse continues to work.
 
 ## Key files Claude Desktop reads
 

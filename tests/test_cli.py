@@ -497,7 +497,9 @@ def test_install_writes_mcp_config_when_camofox_present(tmp_path):
          patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=True), \
          patch("cdo.cli.installer.open_claude_app"), \
          patch("cdo.cli.installer.load_launch_agent"), \
-         patch("cdo.cli.installer.load_web_mcp_launch_agent"):
+         patch("cdo.cli.installer.load_web_mcp_launch_agent"), \
+         patch("cdo.cli.installer.load_chrome_mcp_launch_agent"), \
+         patch("cdo.cli.installer.load_mac_mcp_launch_agent"):
         result = runner.invoke(main, [
             "install",
             "--base-dir", str(base),
@@ -510,10 +512,14 @@ def test_install_writes_mcp_config_when_camofox_present(tmp_path):
     assert cfg_path.exists()
     body = json.loads(cfg_path.read_text())
     # New schema: managedMcpServers (NOT mcpServers), array of
-    # {name, url, transport} entries.
+    # {name, url, transport} entries — all three MCP servers.
     assert body["managedMcpServers"] == [
-        {"name": "cdo-web", "url": "http://127.0.0.1:9378/sse",
-         "transport": "sse"}
+        {"name": "cdo-web",    "url": "http://127.0.0.1:9378/sse",
+         "transport": "sse"},
+        {"name": "cdo-chrome", "url": "http://127.0.0.1:9379/sse",
+         "transport": "sse"},
+        {"name": "cdo-mac",    "url": "http://127.0.0.1:9380/sse",
+         "transport": "sse"},
     ]
     # gateway URL must still be set correctly alongside.
     assert body["inferenceProvider"] == "gateway"
