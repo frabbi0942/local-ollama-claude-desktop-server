@@ -112,22 +112,22 @@ def install(launch: bool, autostart: bool,
         installer.quit_claude_app()
 
     click.echo(f"Writing Claude-3p config to {paths.config_file}")
+    # Register cdo-web-mcp INSIDE the gateway config — Claude Desktop's
+    # 3P-mode loader reads MCP servers from this same file (the
+    # "Credentials loaded from enterprise config { mcpServerCount: N }"
+    # log line proves it). A separate mcp.json file is silently ignored.
     installer.write_claude3p_config(
         paths,
         gateway_url=gateway_url,
         gateway_api_key="cdo",
-    )
-
-    # Register cdo-web-mcp so Claude Desktop offers it as a tool source.
-    # The MCP server itself runs on demand via stdio when Claude calls it.
-    click.echo("Registering cdo-web-mcp in Claude-3p MCP config...")
-    installer.write_mcp_config(
-        paths,
-        server_name="cdo-web",
-        command="cdo-web-mcp",
-        env={
-            "CAMOFOX_URL": "http://localhost:9377",
-            "CAMOFOX_USER_ID": "cdo-web-mcp",
+        mcp_servers={
+            "cdo-web": {
+                "command": "cdo-web-mcp",
+                "env": {
+                    "CAMOFOX_URL": "http://localhost:9377",
+                    "CAMOFOX_USER_ID": "cdo-web-mcp",
+                },
+            },
         },
     )
 

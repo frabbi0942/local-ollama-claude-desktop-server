@@ -34,9 +34,19 @@ class Claude3pPaths:
 
 
 def write_claude3p_config(
-    paths: Claude3pPaths, *, gateway_url: str, gateway_api_key: str
+    paths: Claude3pPaths,
+    *,
+    gateway_url: str,
+    gateway_api_key: str,
+    mcp_servers: dict | None = None,
 ) -> None:
-    """Write the gateway config files Claude.app reads in 3P mode."""
+    """Write the gateway config files Claude.app reads in 3P mode.
+
+    Claude Desktop's [custom-3p] log line "Credentials loaded from
+    enterprise config { ... mcpServerCount: N }" shows that MCP servers
+    are loaded from the SAME file as the gateway credentials, NOT from
+    a separate mcp.json. So we merge `mcp_servers` into this file.
+    """
     paths.config_dir.mkdir(parents=True, exist_ok=True)
     cfg = {
         "inferenceProvider": "gateway",
@@ -44,6 +54,8 @@ def write_claude3p_config(
         "inferenceGatewayApiKey": gateway_api_key,
         "disableDeploymentModeChooser": True,
     }
+    if mcp_servers:
+        cfg["mcpServers"] = mcp_servers
     paths.config_file.write_text(json.dumps(cfg, indent=2))
     meta = {"entries": [_CONFIG_UUID]}
     paths.meta_file.write_text(json.dumps(meta))
