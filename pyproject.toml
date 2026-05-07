@@ -1,6 +1,6 @@
 [project]
 name = "claude-desktop-ollama"
-version = "0.3.0a0"
+version = "0.4.0a0"
 description = "Run Claude Desktop on local Ollama models — open-source replacement for ollama launch claude-desktop, with real Cowork web search via camofox-browser"
 requires-python = ">=3.11"
 readme = "README.md"

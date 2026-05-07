@@ -170,15 +170,45 @@ It would be tempting to put browser automation inside the cdo proxy. We didn't, 
 
 3. **Independent lifecycle.** If camofox crashes, web tools fail but chat keeps working. If the proxy crashes, the LaunchAgent respawns it without taking the MCP server down.
 
-## Stateless design
+## Tier-B prompt injection (added v0.4.0a0)
 
-Both services are stateless across requests:
+The cdo proxy is a translator, not a transformer — but it has one important deviation: when a request comes in with any local MCP tool (`chrome_*`, `web_search`, `fetch_page`, `mac_*`) in its tools list, the proxy appends a **deployment-note system message** to the Ollama request before forwarding.
+
+```python
+# src/cdo/translate/request.py
+_LOCAL_TOOL_GUIDANCE = """
+DEPLOYMENT NOTE (cdo proxy injection):
+
+This Claude Desktop is running in 3P mode against a local Ollama model.
+The Anthropic Cloud "Claude in Chrome" / `tabs_context_mcp` / browser
+extension tools are NOT installed — they will FAIL with "extension
+isn't connected" errors. Do not call them.
+
+For browser/page tasks, use the local MCP tools:
+  - `chrome_navigate(url)` ...
+  ...
+""".strip()
+```
+
+This message gets prepended AFTER any Cowork-provided system prompt (so it has higher recency-weight in the model's tool-selection attention). Without it, local models trained on Anthropic-style prompts reach for `tabs_context_mcp` first, hit "extension isn't connected" twice, then fall back to local tools — wasting 1-2 turns per session.
+
+This is the only place cdo modifies the message stream. Everything else is straight pass-through.
+
+## Stateless design (with one exception)
+
+Most services are stateless across requests:
 
 - **cdo proxy** — Claude Desktop owns conversation history and resends it each turn. The proxy never persists session data. Tool-call IDs round-trip via a `toolu_` prefix instead of a server-side map.
 
 - **cdo-web-mcp** — Each tool call is open-tab → action → close-tab. No shared state between calls (other than the cached `userId` for camofox session isolation, which is just a constant string).
 
-This means crash-restart is safe: kill any process, the LaunchAgent respawns, and the next request just works. No state recovery, no migration headaches.
+- **cdo-mac-mcp** — Each subprocess invocation (osascript / pbcopy / open / say) is independent. No shared state.
+
+The exception: **cdo-chrome-mcp tabs persist** across calls. `chrome_navigate(url)` opens a tab and leaves it open in the user's Chrome (`--user-data-dir=~/.chrome-cdp`). Subsequent calls to `chrome_evaluate(url, ...)` or `chrome_screenshot(url)` for the SAME URL reuse the existing tab via a `list_tabs` → URL match. This was a deliberate UX choice in v0.4.0a0 — users who say "open X in chrome" expect to see the tab stay open, not flash and disappear, and a typical multi-step interaction (navigate → extract via JS → screenshot) shouldn't open three tabs.
+
+The reuse is best-effort and idempotent: if `list_tabs` fails or no URL matches, we fall back to `new_tab` and the tool still works. `chrome_open_tab` deliberately bypasses the reuse logic — it's the "I want a fresh tab regardless" tool.
+
+This means crash-restart of cdo-chrome-mcp is safe: tabs live in Chrome itself, not in our process. Kill chrome-mcp, the LaunchAgent respawns, list_tabs sees the existing tabs, reuse continues to work.
 
 ## Key files Claude Desktop reads
 

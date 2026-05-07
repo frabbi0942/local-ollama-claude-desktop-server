@@ -240,27 +240,60 @@ Restart the proxy (`pkill cdo`), reproduce the failing request from Claude, then
 
 ## "chrome_navigate fails: Chrome is not reachable on :9222"
 
-`cdo-chrome-mcp` requires Chrome started with the DevTools Protocol enabled.
-Quit Chrome completely, then:
+`cdo-chrome-mcp` needs Chrome started with the DevTools Protocol enabled. Use the helper:
 
 ```bash
-open -na 'Google Chrome' --args --remote-debugging-port=9222
+cdo chrome
 ```
 
-`-n` opens a new instance — running Chrome **cannot** be retrofitted with the flag, you have to relaunch. Verify:
+This launches a SIDE Chrome instance with `--remote-debugging-port=9222` and `--user-data-dir=~/.chrome-cdp` — your normal Chrome is untouched. Verify:
 
 ```bash
 curl -s http://localhost:9222/json/version
 # should print {"Browser": "Chrome/...", "webSocketDebuggerUrl": "..."}
 ```
 
-To make it permanent, alias the launch in your shell rc:
+> **Why the helper instead of `open -na "Google Chrome" --args ...`?** macOS LaunchServices treats the second `open` invocation as a focus request when Chrome is already running and silently discards the launch flags. `cdo chrome` exec's the Chrome binary directly via `subprocess.Popen` to bypass this. Common in macOS land — applies to any Bundle ID-keyed app where you need launch-time flags.
 
-```bash
-alias chrome='open -na "Google Chrome" --args --remote-debugging-port=9222'
+If you want Chrome always-on with the flag, write a third LaunchAgent — `cdo chrome` shells the same exec, so you can lift the argv into a `~/Library/LaunchAgents/com.cdo.chrome.plist` of your own.
+
+## "chrome_navigate returns empty / 39 chars / `<html><body></body></html>`"
+
+This was a v0.3.x bug — fixed in v0.4.0a0. If you're seeing it post-v0.4:
+
+1. Verify the running cdo-chrome-mcp is the new one: `tail ~/Library/Logs/cdo/chrome-mcp.err.log` should show no `Could not find node with given id` or `Expected http.response.body` errors. If it does, reload the agent: `launchctl unload ~/Library/LaunchAgents/com.cdo.chrome-mcp.plist && launchctl load -w ~/Library/LaunchAgents/com.cdo.chrome-mcp.plist`.
+2. Check that you're on a recent enough cdo: `cdo --version` should be `0.4.0a0` or later.
+3. If a specific page returns empty (typically a JS-heavy SPA where `body.innerText` legitimately stays under 100 chars within the 15s wait), the model can call `chrome_evaluate(url, "document.body.innerText")` after a `setTimeout` JS wait.
+
+## "Cowork still tries `tabs_context_mcp` / 'Claude in Chrome' first"
+
+The Tier-B prompt injection (v0.4+) tells the model not to use these. If you still see Cowork attempt them before falling back to our tools:
+
+1. **Restart Claude with fresh MCP sessions**: `cdo launch`. Existing Cowork sessions cache tool lists.
+2. **Check the proxy actually has the injection code**: `python -c "from cdo.translate.request import _LOCAL_TOOL_GUIDANCE; print(_LOCAL_TOOL_GUIDANCE[:80])"` should print `DEPLOYMENT NOTE (cdo proxy injection):` etc.
+3. **Make sure the proxy LaunchAgent picked up the new code**: kill the proxy `kill $(launchctl list | awk '/com.cdo.proxy/ {print $1}')` — KeepAlive will respawn it with the latest code (editable install).
+4. **Acceptable residual behavior**: Cowork's UI may STILL render a "Used Claude in Chrome" frame even when the underlying tool call goes to `chrome_navigate` — that's the Cowork frontend, not the model. As long as the actual tool firing is `chrome_navigate` and you get real DOM back, the system is working.
+
+## "Permission prompts in Claude Desktop for every tool call"
+
+Claude Desktop shows a permission dialog the first time the model invokes any MCP tool. Click **Always allow** in the dialog — it sticks for that tool against that server for the session.
+
+If you want to reset all tool permissions, the toggles live in Claude Desktop's settings under **Tool permissions** / **MCP servers**. Note: there's no global "always allow all" — each tool has its own approval.
+
+## "chrome_navigate is opening too many tabs"
+
+This was v0.3.x behavior — fixed in v0.4.0a0. Now `chrome_navigate(url)`, `chrome_evaluate(url, ...)`, and `chrome_screenshot(url)` all REUSE an existing tab when one is already open at that exact URL. Only `chrome_open_tab` deliberately opens a fresh tab.
+
+If you still see duplicate tabs:
+
+1. **Different URLs**: ESPN's `espn.com` redirects to `www.espn.com` after first navigation. The next call with `espn.com` won't find a match → opens a new tab. Use the canonical URL on subsequent calls.
+2. **User navigated the tab away from the URL**: if the model opened `espn.com` then the user clicked into a story (now `espn.com/story/123`), the next call with `espn.com` doesn't match. Acceptable — the model can't see what the user did.
+
+To prune accumulated tabs:
 ```
-
-Or wrap it in your own LaunchAgent if you want Chrome always-on with the flag.
+chrome_list_tabs()                # returns [{id, url, title}]
+chrome_close_tab(tab_id)          # close one
+```
 
 ## "mac_open_url returned 'url scheme rejected' or 'url rejected'"
 
