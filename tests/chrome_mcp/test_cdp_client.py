@@ -484,3 +484,40 @@ async def test_get_dom_proceeds_on_load_timeout(client, monkeypatch):
     monkeypatch.setattr(CdpClient, "send_command", fake_send)
     html = await client.get_dom("ws://x/abc")
     assert html == "<html>partial</html>"
+
+
+async def test_get_text_returns_body_innertext(client, monkeypatch):
+    """get_text uses Runtime.evaluate('document.body.innerText')."""
+    captured = []
+
+    async def fake_send(self, ws_url, method, params=None):
+        captured.append(params.get("expression", "") if params else "")
+        if method == "Runtime.evaluate":
+            expr = params.get("expression", "") if params else ""
+            if "about:blank" in expr:  # _wait_for_load composite
+                return {"result": {"value": True}}
+            if expr == "document.body.innerText":
+                return {"result": {"value": "Hello world\nBody text here"}}
+        raise AssertionError(f"unexpected: {method} {params}")
+
+    monkeypatch.setattr(CdpClient, "send_command", fake_send)
+    text = await client.get_text("ws://x/abc")
+    assert text == "Hello world\nBody text here"
+    # Read body.innerText, not outerHTML
+    assert any("body.innerText" in e for e in captured)
+    assert not any("outerHTML" in e for e in captured)
+
+
+async def test_get_text_raises_on_null(client, monkeypatch):
+    from cdo.chrome_mcp.cdp_client import CdpError
+
+    async def fake_send(self, ws_url, method, params=None):
+        if method == "Runtime.evaluate":
+            expr = params.get("expression", "") if params else ""
+            if "about:blank" in expr:
+                return {"result": {"value": True}}
+            return {"result": {"type": "object", "subtype": "null"}}
+        raise AssertionError
+    monkeypatch.setattr(CdpClient, "send_command", fake_send)
+    with pytest.raises(CdpError, match="returned null"):
+        await client.get_text("ws://x/abc")

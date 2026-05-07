@@ -183,8 +183,40 @@ class CdpClient:
                 return
             await asyncio.sleep(0.2)
 
+    async def get_text(self, ws_url: str) -> str:
+        """Return the page's visible text content (body.innerText).
+
+        This is what a user would see if they copy-pasted the page body —
+        no scripts, no style tags, no comment nodes, no aria attribute
+        noise. Typical sizes: 30-200 KB for content sites. Compare to
+        `get_dom` which returns the full outerHTML and can easily be
+        5+ MB on heavy sites like CNN — too big for many local models'
+        context windows.
+
+        Use this for "what's on the page" / "read me the headline" /
+        "find today's scores" tasks. Use `get_dom` only when the
+        full HTML structure matters (debugging, scraping with structure).
+        """
+        await self._wait_for_load(ws_url)
+        text = await self.evaluate(ws_url, "document.body.innerText")
+        if text is None:
+            raise CdpError(
+                "Runtime.evaluate(document.body.innerText) returned null "
+                "— page may not have a body yet")
+        if not isinstance(text, str):
+            raise CdpError(
+                f"Runtime.evaluate(body.innerText) returned non-string: "
+                f"{type(text).__name__}")
+        return text
+
     async def get_dom(self, ws_url: str) -> str:
         """Return the page's full outerHTML as a string.
+
+        WARNING: heavy pages (CNN, ESPN, news sites) routinely produce
+        5+ MB of HTML which translates to >1M tokens for local models —
+        too big for typical context windows. Prefer `get_text` for
+        "what's on the page" tasks. Use this only when the structural
+        markup matters.
 
         Implementation note: we use Runtime.evaluate to read
         `document.documentElement.outerHTML` in one round-trip rather

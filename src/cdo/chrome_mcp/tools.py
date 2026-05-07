@@ -51,34 +51,64 @@ async def _find_or_create_tab(url: str) -> dict:
 
 @mcp.tool()
 async def chrome_navigate(url: str) -> str:
-    """Open a webpage in the user's Chrome and return what's actually on it.
+    """Open a webpage in the user's Chrome and return its visible text.
 
     USE THIS FOR:
       - "look up <topic>" / "what does <site> say about <topic>"
-      - "find today's <scores/news/prices> on <site>"
+      - "find today's <scores/news/prices/headlines> on <site>"
       - "open <site> in chrome" (and tell me what's on it)
       - reading the live state of a page (after JavaScript runs)
-      - inspecting what's rendered in the user's REAL browser
 
     PREFER THIS over `mac_open_url` when you need the page content —
-    `mac_open_url` only launches a URL with no way to read what's there.
-    PREFER THIS over plain HTTP fetching when the site is a JavaScript
-    SPA (React/Vue/etc.) — plain HTTP returns the bootstrap HTML,
-    not what the user actually sees.
+    `mac_open_url` only launches a URL with no way to read it back.
+    PREFER THIS over plain HTTP fetching when the site is a JS SPA
+    (React/Vue/etc.) — plain HTTP returns the bootstrap HTML, not
+    what the user actually sees.
 
-    The tab opens in the user's Chrome (real cookies, real logged-in
-    sessions, real fingerprint), waits for navigation + SPA hydration,
-    and **stays open** so the user can see and interact with the page.
-    Subsequent calls (chrome_evaluate, chrome_screenshot) for the SAME
-    URL will REUSE this tab, not open new ones. Use `chrome_list_tabs`
-    and `chrome_close_tab` to clean up later.
+    Returns the page's RENDERED TEXT (`document.body.innerText`),
+    not the full HTML. Heavy sites like CNN can have 5+ MB of HTML
+    (>1M tokens, far too big for local model context); the text
+    content is typically 30-200 KB and is what a human would actually
+    read. For full HTML use `chrome_get_html`. For specific elements
+    or structured extraction use `chrome_evaluate(url, expression)`.
+
+    The tab opens in the user's Chrome and **stays open**. Subsequent
+    calls for the SAME URL reuse the existing tab. Use
+    `chrome_list_tabs` + `chrome_close_tab` for cleanup.
 
     Args:
         url: Full URL (http:// or https://).
 
     Returns:
-        The page's outerHTML, or a string error message if Chrome isn't
-        reachable on its DevTools port.
+        The page's visible text, or a string error message if Chrome
+        isn't reachable.
+    """
+    try:
+        tab = await _find_or_create_tab(url)
+    except Exception as e:
+        return _connection_error(e)
+    try:
+        return await client.get_text(tab["webSocketDebuggerUrl"])
+    except Exception as e:
+        return f"chrome_navigate failed: {e}"
+    # Tab is intentionally left open — the user wants to see the page they
+    # asked us to open. For cleanup use chrome_close_tab(tab_id).
+
+
+@mcp.tool()
+async def chrome_get_html(url: str) -> str:
+    """Return the FULL outerHTML of a page (heavy — use sparingly).
+
+    WARNING: heavy sites (CNN, ESPN, etc.) can return 5+ MB of HTML
+    which is >1M tokens — likely to overflow local model context.
+    For most tasks (reading content, finding info), prefer
+    `chrome_navigate(url)` which returns just the visible text.
+
+    Use this only when the structural markup matters: scraping with
+    selectors, debugging page structure, finding hidden form fields,
+    reading <meta> tags, etc.
+
+    The tab opens (or is reused if already open) and stays open.
     """
     try:
         tab = await _find_or_create_tab(url)
@@ -87,10 +117,7 @@ async def chrome_navigate(url: str) -> str:
     try:
         return await client.get_dom(tab["webSocketDebuggerUrl"])
     except Exception as e:
-        return f"chrome_navigate failed: {e}"
-    # Tab is intentionally left open — the user wants to see the page they
-    # asked us to open. For cleanup use chrome_close_tab(tab_id) where
-    # tab_id comes from chrome_list_tabs.
+        return f"chrome_get_html failed: {e}"
 
 
 @mcp.tool()

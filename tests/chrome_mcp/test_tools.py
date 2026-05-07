@@ -22,6 +22,7 @@ def fake_client():
         "webSocketDebuggerUrl": "ws://localhost:9222/devtools/page/T1",
     })
     c.close_tab = AsyncMock()
+    c.get_text = AsyncMock(return_value="visible text content")
     c.get_dom = AsyncMock(return_value="<html><body>ok</body></html>")
     c.screenshot = AsyncMock(return_value=b"PNG-bytes")
     c.evaluate = AsyncMock(return_value="js-value")
@@ -38,22 +39,35 @@ def patch_module_client(fake_client):
         yield
 
 
-async def test_chrome_navigate_returns_dom(fake_client):
+async def test_chrome_navigate_returns_text_not_html(fake_client):
+    """chrome_navigate should return body.innerText (light) NOT outerHTML
+    (heavy). Heavy sites blow up local model context windows."""
     from cdo.chrome_mcp.tools import chrome_navigate
     out = await chrome_navigate("https://example.com")
-    assert "<body>ok</body>" in out
+    assert out == "visible text content"
     fake_client.new_tab.assert_awaited_once_with("https://example.com")
-    # Tab is intentionally LEFT OPEN — user wants to see the page.
+    fake_client.get_text.assert_awaited()  # text path
+    fake_client.get_dom.assert_not_awaited()  # NOT HTML path
     fake_client.close_tab.assert_not_awaited()
 
 
-async def test_chrome_navigate_leaves_tab_open_on_get_dom_failure(fake_client):
-    """Even when get_dom errors, the tab stays open. The user opened it
+async def test_chrome_navigate_leaves_tab_open_on_get_text_failure(fake_client):
+    """Even when get_text errors, the tab stays open. User opened it
     deliberately; closing it would surprise them."""
-    fake_client.get_dom = AsyncMock(side_effect=Exception("DOM error"))
+    fake_client.get_text = AsyncMock(side_effect=Exception("text error"))
     from cdo.chrome_mcp.tools import chrome_navigate
     out = await chrome_navigate("https://example.com")
-    assert "DOM error" in out or "failed" in out
+    assert "text error" in out or "failed" in out
+    fake_client.close_tab.assert_not_awaited()
+
+
+async def test_chrome_get_html_returns_full_outerhtml(fake_client):
+    """chrome_get_html (separate tool) is the explicit HTML path —
+    use sparingly for heavy sites."""
+    from cdo.chrome_mcp.tools import chrome_get_html
+    out = await chrome_get_html("https://example.com")
+    assert "<body>ok</body>" in out
+    fake_client.get_dom.assert_awaited()  # HTML path
     fake_client.close_tab.assert_not_awaited()
 
 
@@ -144,7 +158,7 @@ async def test_chrome_navigate_reuses_existing_tab_for_same_url(fake_client):
     ])
     from cdo.chrome_mcp.tools import chrome_navigate
     out = await chrome_navigate("https://example.com")
-    assert "<body>ok</body>" in out
+    assert out == "visible text content"
     # No new_tab call — we reused
     fake_client.new_tab.assert_not_awaited()
     fake_client.list_tabs.assert_awaited()
@@ -167,7 +181,7 @@ async def test_chrome_navigate_creates_tab_when_list_tabs_fails(fake_client):
     fake_client.list_tabs = AsyncMock(side_effect=Exception("CDP hiccup"))
     from cdo.chrome_mcp.tools import chrome_navigate
     out = await chrome_navigate("https://example.com")
-    assert "<body>ok</body>" in out
+    assert out == "visible text content"
     fake_client.new_tab.assert_awaited_once_with("https://example.com")
 
 

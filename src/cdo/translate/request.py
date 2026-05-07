@@ -58,7 +58,10 @@ list. They have a `mcp__cdo-<server>__` prefix in their full names:
     any browser-control task.
   - `mcp__cdo-chrome__chrome_screenshot(url)` — PNG of the page.
   - `mcp__cdo-chrome__chrome_evaluate(url, expression)` — runs JS,
-    returns JSON value.
+    returns JSON value. Use for structured extraction.
+  - `mcp__cdo-chrome__chrome_get_html(url)` — full outerHTML. AVOID
+    for heavy sites — chrome_navigate's text is usually enough and
+    avoids 5MB+ context-overflow payloads.
   - `mcp__cdo-web__web_search(query)` — privacy-respecting search via
     camofox.
   - `mcp__cdo-web__fetch_page(url)` — quick text fetch via camofox.
@@ -78,8 +81,9 @@ Chrome" — those will fail in this 3P deployment.
 # MCP servers available and can safely redirect the model to them.
 _LOCAL_MCP_TOOL_NAMES = frozenset({
     # cdo-chrome-mcp
-    "chrome_navigate", "chrome_screenshot", "chrome_evaluate",
-    "chrome_list_tabs", "chrome_open_tab", "chrome_close_tab",
+    "chrome_navigate", "chrome_get_html", "chrome_screenshot",
+    "chrome_evaluate", "chrome_list_tabs", "chrome_open_tab",
+    "chrome_close_tab",
     # cdo-web-mcp
     "web_search", "fetch_page", "screenshot",
     # cdo-mac-mcp
