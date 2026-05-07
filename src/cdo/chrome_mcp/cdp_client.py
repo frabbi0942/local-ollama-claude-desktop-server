@@ -1,0 +1,55 @@
+"""Chrome DevTools Protocol client.
+
+Talks to Chrome's `--remote-debugging-port` HTTP+WebSocket interface.
+This module covers the REST endpoints (target discovery, creation,
+closure). Per-target websocket commands are added in a follow-up
+task (Task A3 / A4).
+
+Stateless across calls — each method opens its own httpx client.
+"""
+
+from __future__ import annotations
+
+from urllib.parse import quote
+
+import httpx
+
+from cdo.chrome_mcp.config import ChromeConfig
+
+
+class CdpClient:
+    """Async client for Chrome's DevTools Protocol REST API."""
+
+    def __init__(self, cfg: ChromeConfig):
+        self._cfg = cfg
+
+    async def list_tabs(self) -> list[dict]:
+        """Return all open page-type targets. Filters out iframes,
+        service workers, background pages, etc. — the model only
+        cares about user-visible tabs."""
+        async with httpx.AsyncClient(timeout=self._cfg.connect_timeout) as http:
+            r = await http.get(f"{self._cfg.cdp_url}/json")
+            r.raise_for_status()
+            data = r.json()
+        return [t for t in data if t.get("type") == "page"]
+
+    async def new_tab(self, url: str) -> dict:
+        """Open a new tab pointed at `url`. Returns the new target
+        dict (id, webSocketDebuggerUrl, etc.)."""
+        # Chrome's /json/new takes the destination URL as a raw query
+        # string. quote() with safe chars covers most URLs; keeping
+        # `:/?&=` unescaped matches Chrome's own examples.
+        encoded = quote(url, safe=":/?&=")
+        async with httpx.AsyncClient(timeout=self._cfg.connect_timeout) as http:
+            r = await http.put(f"{self._cfg.cdp_url}/json/new?{encoded}")
+            r.raise_for_status()
+            return r.json()
+
+    async def close_tab(self, tab_id: str) -> None:
+        """Close a tab by id. Idempotent: a 404 (already closed) is
+        treated as success. Raises on 5xx or other unexpected status."""
+        async with httpx.AsyncClient(timeout=self._cfg.connect_timeout) as http:
+            r = await http.get(f"{self._cfg.cdp_url}/json/close/{tab_id}")
+            if r.status_code in (200, 404):
+                return
+            r.raise_for_status()
