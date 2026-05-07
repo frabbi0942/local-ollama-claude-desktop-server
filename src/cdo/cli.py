@@ -92,6 +92,21 @@ def install(launch: bool, autostart: bool,
         else:
             click.echo("Bootstrapping Claude.app into 3P mode (one-time)...")
             installer.run_ollama_launch_3p()
+            # CRITICAL: wait for Claude to finish writing the Electron
+            # profile files before we proceed to overwrite its config or
+            # quit it. Otherwise the profile is left half-baked and
+            # subsequent --user-data-dir launches crash on startup.
+            click.echo("Waiting for Claude to finish initializing the profile...")
+            if not installer.wait_for_3p_bootstrap(paths):
+                click.echo(
+                    "✗ Claude did not finish bootstrapping within 30s. "
+                    "This usually means `ollama launch claude-desktop` failed "
+                    "(missing OLLAMA_API_KEY?) or Claude.app crashed. "
+                    "Set OLLAMA_API_KEY and retry."
+                )
+                raise SystemExit(1)
+            click.echo("✓ 3P profile bootstrapped")
+            installer.quit_claude_app()
     else:
         click.echo("Quitting Claude.app if running...")
         installer.quit_claude_app()

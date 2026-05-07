@@ -242,6 +242,7 @@ def test_install_writes_config_AFTER_ollama_launch_to_avoid_overwrite(tmp_path):
     with patch("cdo.cli.installer.quit_claude_app", side_effect=record("quit")), \
          patch("cdo.cli.installer.run_ollama_launch_3p",
                side_effect=record("ollama_launch_config")), \
+         patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=True), \
          patch("cdo.cli.installer.write_claude3p_config",
                side_effect=record("write_config")), \
          patch("cdo.cli.installer.write_launch_agent",
@@ -304,6 +305,7 @@ def test_install_calls_ollama_launch_when_profile_not_bootstrapped(tmp_path):
 
     with patch("cdo.cli.installer.quit_claude_app"), \
          patch("cdo.cli.installer.run_ollama_launch_3p") as ollama, \
+         patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=True), \
          patch("cdo.cli.installer.open_claude_app"), \
          patch("cdo.cli.installer.load_launch_agent"):
         result = runner.invoke(main, [
@@ -408,3 +410,58 @@ def test_doctor_warns_when_3p_profile_not_bootstrapped(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert "not bootstrapped" in result.output
     assert "cdo install --launch" in result.output
+
+
+def test_install_aborts_when_3p_bootstrap_times_out(tmp_path):
+    """If `ollama launch claude-desktop` fails (Claude never writes the
+    profile markers), install must abort with a remediation message rather
+    than proceeding to overwrite a half-baked profile."""
+    from unittest.mock import patch
+    runner = CliRunner()
+    base = tmp_path / "Claude-3p"  # missing — wait_for_3p_bootstrap will time out
+    la_base = tmp_path / "LaunchAgents"
+
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.run_ollama_launch_3p"), \
+         patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=False), \
+         patch("cdo.cli.installer.open_claude_app"), \
+         patch("cdo.cli.installer.load_launch_agent"):
+        result = runner.invoke(main, [
+            "install",
+            "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base),
+            "--cdo-exec", "/usr/local/bin/cdo",
+        ])
+    assert result.exit_code != 0, result.output
+    assert "did not finish bootstrapping" in result.output
+    assert "OLLAMA_API_KEY" in result.output
+    # And we should NOT have written the gateway config (avoid corrupting
+    # a future install attempt where ollama launch succeeds).
+    assert not (base / "configLibrary"
+                / "00000000-0000-4000-8000-000000000114.json").exists()
+
+
+def test_install_continues_when_3p_bootstrap_succeeds(tmp_path):
+    """Inverse: when bootstrap succeeds, install proceeds through the rest
+    of the flow (write config, install LaunchAgent, reopen)."""
+    from unittest.mock import patch
+    runner = CliRunner()
+    base = tmp_path / "Claude-3p"
+    la_base = tmp_path / "LaunchAgents"
+
+    with patch("cdo.cli.installer.quit_claude_app"), \
+         patch("cdo.cli.installer.run_ollama_launch_3p") as ollama, \
+         patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=True) as wait, \
+         patch("cdo.cli.installer.open_claude_app"), \
+         patch("cdo.cli.installer.load_launch_agent"):
+        result = runner.invoke(main, [
+            "install",
+            "--base-dir", str(base),
+            "--launch-agent-dir", str(la_base),
+            "--cdo-exec", "/usr/local/bin/cdo",
+        ])
+    assert result.exit_code == 0, result.output
+    assert ollama.call_count == 1
+    assert wait.call_count == 1
+    assert (base / "configLibrary"
+            / "00000000-0000-4000-8000-000000000114.json").exists()

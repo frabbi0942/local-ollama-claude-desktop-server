@@ -180,3 +180,43 @@ def test_is_claude3p_bootstrapped_true_when_cookies_exists(tmp_path: Path):
     paths.base_dir.mkdir(parents=True)
     (paths.base_dir / "Cookies").write_text("")
     assert is_claude3p_bootstrapped(paths) is True
+
+
+def test_wait_for_3p_bootstrap_succeeds_when_markers_appear(tmp_path: Path):
+    """If the marker files appear within the timeout, returns True."""
+    import threading
+    import time as time_module
+    from cdo.installer import wait_for_3p_bootstrap
+
+    paths = Claude3pPaths(base_dir=tmp_path / "Claude-3p")
+
+    def write_marker():
+        time_module.sleep(0.3)
+        paths.base_dir.mkdir(parents=True, exist_ok=True)
+        (paths.base_dir / "Local State").write_text("{}")
+
+    threading.Thread(target=write_marker).start()
+    assert wait_for_3p_bootstrap(paths, timeout=2.0, poll_interval=0.1) is True
+
+
+def test_wait_for_3p_bootstrap_returns_false_on_timeout(tmp_path: Path):
+    """If markers never appear, returns False after timeout (no crash)."""
+    from cdo.installer import wait_for_3p_bootstrap
+
+    paths = Claude3pPaths(base_dir=tmp_path / "Claude-3p-empty")
+    assert wait_for_3p_bootstrap(paths, timeout=0.3, poll_interval=0.1) is False
+
+
+def test_wait_for_3p_bootstrap_returns_immediately_when_already_done(tmp_path: Path):
+    """If markers already exist when called, returns True without waiting."""
+    import time as time_module
+    from cdo.installer import wait_for_3p_bootstrap
+
+    paths = Claude3pPaths(base_dir=tmp_path / "Claude-3p")
+    paths.base_dir.mkdir(parents=True)
+    (paths.base_dir / "Local State").write_text("{}")
+
+    start = time_module.monotonic()
+    assert wait_for_3p_bootstrap(paths, timeout=10.0) is True
+    elapsed = time_module.monotonic() - start
+    assert elapsed < 0.5, f"should return fast, took {elapsed}s"

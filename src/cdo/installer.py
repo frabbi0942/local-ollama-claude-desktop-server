@@ -197,6 +197,13 @@ def run_ollama_launch_3p() -> None:
          local-proxy URL afterwards
       3. Relaunches Claude.app in 3P mode pointed at the Claude-3p profile
 
+    IMPORTANT: this returns IMMEDIATELY after spawning Claude.app — Claude
+    takes 2–5s to write its Electron profile files (Local State, Cookies,
+    Preferences). Killing Claude before those land leaves a half-baked
+    profile that crashes on subsequent --user-data-dir launches. Callers
+    that intend to quit Claude afterwards should call
+    `wait_for_3p_bootstrap()` first to let the profile finish initializing.
+
     Why we use this instead of `ollama launch claude-desktop --config`:
     `--config` ALSO writes the bad URL but does NOT relaunch Claude in
     3P mode. Claude.app's 3P-mode activation is bound up with the
@@ -209,3 +216,26 @@ def run_ollama_launch_3p() -> None:
         ["ollama", "launch", "claude-desktop"],
         check=False,
     )
+
+
+def wait_for_3p_bootstrap(
+    paths: Claude3pPaths, timeout: float = 30.0, poll_interval: float = 0.5
+) -> bool:
+    """Block until Claude.app has finished writing the Claude-3p profile,
+    or `timeout` seconds elapse. Returns True if bootstrap completed.
+
+    "Bootstrap completed" means at least one of the marker files exists
+    (Local State, Cookies, Preferences) — see is_claude3p_bootstrapped.
+
+    This MUST be called between `run_ollama_launch_3p()` and any operation
+    that quits Claude or modifies the profile. Without it, the installer
+    races Claude's initialization and corrupts the profile.
+    """
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if is_claude3p_bootstrapped(paths):
+            return True
+        time.sleep(poll_interval)
+    return False
