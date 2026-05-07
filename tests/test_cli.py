@@ -126,7 +126,8 @@ def test_install_writes_config_files(tmp_path):
     with patch("cdo.cli.installer.quit_claude_app"), \
          patch("cdo.cli.installer.run_ollama_launch_3p"), \
          patch("cdo.cli.installer.open_claude_app"), \
-         patch("cdo.cli.installer.load_launch_agent"):
+         patch("cdo.cli.installer.load_launch_agent"), \
+         patch("cdo.cli.installer.load_web_mcp_launch_agent"):
         result = runner.invoke(main, [
             "install",
             "--base-dir", str(base),
@@ -138,6 +139,8 @@ def test_install_writes_config_files(tmp_path):
     assert (base / "configLibrary"
             / "00000000-0000-4000-8000-000000000114.json").exists()
     assert (la_base / "com.cdo.proxy.plist").exists()
+    # New: web-mcp LaunchAgent must also be installed.
+    assert (la_base / "com.cdo.web-mcp.plist").exists()
 
 
 def test_install_no_autostart_skips_launch_agent(tmp_path):
@@ -172,7 +175,8 @@ def test_restore_removes_config_and_launch_agent(tmp_path):
     with patch("cdo.cli.installer.quit_claude_app"), \
          patch("cdo.cli.installer.run_ollama_launch_3p"), \
          patch("cdo.cli.installer.open_claude_app"), \
-         patch("cdo.cli.installer.load_launch_agent"):
+         patch("cdo.cli.installer.load_launch_agent"), \
+         patch("cdo.cli.installer.load_web_mcp_launch_agent"):
         runner.invoke(main, [
             "install", "--base-dir", str(base),
             "--launch-agent-dir", str(la_base),
@@ -180,6 +184,7 @@ def test_restore_removes_config_and_launch_agent(tmp_path):
     # Then restore
     with patch("cdo.cli.installer.quit_claude_app"), \
          patch("cdo.cli.installer.unload_launch_agent"), \
+         patch("cdo.cli.installer.unload_web_mcp_launch_agent"), \
          patch("cdo.cli.installer.open_claude_app"):
         result = runner.invoke(main, [
             "restore", "--base-dir", str(base),
@@ -187,6 +192,7 @@ def test_restore_removes_config_and_launch_agent(tmp_path):
     assert result.exit_code == 0, result.output
     assert not base.exists()
     assert not (la_base / "com.cdo.proxy.plist").exists()
+    assert not (la_base / "com.cdo.web-mcp.plist").exists()
 
 
 def test_models_show_lists_aliases(tmp_path, monkeypatch):
@@ -249,6 +255,10 @@ def test_install_writes_config_AFTER_ollama_launch_to_avoid_overwrite(tmp_path):
                side_effect=record("write_la")), \
          patch("cdo.cli.installer.load_launch_agent",
                side_effect=record("load_la")), \
+         patch("cdo.cli.installer.write_web_mcp_launch_agent",
+               side_effect=record("write_web_mcp_la")), \
+         patch("cdo.cli.installer.load_web_mcp_launch_agent",
+               side_effect=record("load_web_mcp_la")), \
          patch("cdo.cli.installer.open_claude_app",
                side_effect=record("open_claude")):
         result = runner.invoke(main, [
@@ -283,7 +293,8 @@ def test_install_skips_ollama_launch_when_profile_already_bootstrapped(tmp_path)
     with patch("cdo.cli.installer.quit_claude_app"), \
          patch("cdo.cli.installer.run_ollama_launch_3p") as ollama, \
          patch("cdo.cli.installer.open_claude_app"), \
-         patch("cdo.cli.installer.load_launch_agent"):
+         patch("cdo.cli.installer.load_launch_agent"), \
+         patch("cdo.cli.installer.load_web_mcp_launch_agent"):
         result = runner.invoke(main, [
             "install",
             "--base-dir", str(base),
@@ -307,7 +318,8 @@ def test_install_calls_ollama_launch_when_profile_not_bootstrapped(tmp_path):
          patch("cdo.cli.installer.run_ollama_launch_3p") as ollama, \
          patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=True), \
          patch("cdo.cli.installer.open_claude_app"), \
-         patch("cdo.cli.installer.load_launch_agent"):
+         patch("cdo.cli.installer.load_launch_agent"), \
+         patch("cdo.cli.installer.load_web_mcp_launch_agent"):
         result = runner.invoke(main, [
             "install",
             "--base-dir", str(base),
@@ -425,7 +437,8 @@ def test_install_aborts_when_3p_bootstrap_times_out(tmp_path):
          patch("cdo.cli.installer.run_ollama_launch_3p"), \
          patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=False), \
          patch("cdo.cli.installer.open_claude_app"), \
-         patch("cdo.cli.installer.load_launch_agent"):
+         patch("cdo.cli.installer.load_launch_agent"), \
+         patch("cdo.cli.installer.load_web_mcp_launch_agent"):
         result = runner.invoke(main, [
             "install",
             "--base-dir", str(base),
@@ -453,7 +466,8 @@ def test_install_continues_when_3p_bootstrap_succeeds(tmp_path):
          patch("cdo.cli.installer.run_ollama_launch_3p") as ollama, \
          patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=True) as wait, \
          patch("cdo.cli.installer.open_claude_app"), \
-         patch("cdo.cli.installer.load_launch_agent"):
+         patch("cdo.cli.installer.load_launch_agent"), \
+         patch("cdo.cli.installer.load_web_mcp_launch_agent"):
         result = runner.invoke(main, [
             "install",
             "--base-dir", str(base),
@@ -468,9 +482,11 @@ def test_install_continues_when_3p_bootstrap_succeeds(tmp_path):
 
 
 def test_install_writes_mcp_config_when_camofox_present(tmp_path):
-    """install must register cdo-web-mcp in the *gateway config file*,
-    not a separate mcp.json. Claude Desktop's 3P loader reads MCP servers
-    from the same file as gateway credentials."""
+    """install must register cdo-web-mcp under the `managedMcpServers`
+    field in the gateway config. That's the schema Claude Desktop's
+    enterprise-config safeParse actually validates (discovered via
+    reverse-engineering of app.asar). It expects a LIST of remote-MCP
+    descriptors keyed by name+url+transport."""
     from unittest.mock import patch
     runner = CliRunner()
     base = tmp_path / "Claude-3p"
@@ -480,7 +496,8 @@ def test_install_writes_mcp_config_when_camofox_present(tmp_path):
          patch("cdo.cli.installer.run_ollama_launch_3p"), \
          patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=True), \
          patch("cdo.cli.installer.open_claude_app"), \
-         patch("cdo.cli.installer.load_launch_agent"):
+         patch("cdo.cli.installer.load_launch_agent"), \
+         patch("cdo.cli.installer.load_web_mcp_launch_agent"):
         result = runner.invoke(main, [
             "install",
             "--base-dir", str(base),
@@ -492,10 +509,12 @@ def test_install_writes_mcp_config_when_camofox_present(tmp_path):
     cfg_path = base / "configLibrary" / "00000000-0000-4000-8000-000000000114.json"
     assert cfg_path.exists()
     body = json.loads(cfg_path.read_text())
-    # mcpServers lives INSIDE the gateway config — that's the location
-    # Claude Desktop's enterprise-config loader reads from.
-    assert "mcpServers" in body
-    assert body["mcpServers"]["cdo-web"]["command"] == "cdo-web-mcp"
+    # New schema: managedMcpServers (NOT mcpServers), array of
+    # {name, url, transport} entries.
+    assert body["managedMcpServers"] == [
+        {"name": "cdo-web", "url": "http://127.0.0.1:9378/sse",
+         "transport": "sse"}
+    ]
     # gateway URL must still be set correctly alongside.
     assert body["inferenceProvider"] == "gateway"
 
@@ -508,12 +527,13 @@ def test_restore_drops_mcp_entry(tmp_path):
     base = tmp_path / "Claude-3p"
     la_base = tmp_path / "LaunchAgents"
 
-    # First install (writes the gateway config with mcpServers inside).
+    # First install (writes the gateway config with managedMcpServers inside).
     with patch("cdo.cli.installer.quit_claude_app"), \
          patch("cdo.cli.installer.run_ollama_launch_3p"), \
          patch("cdo.cli.installer.wait_for_3p_bootstrap", return_value=True), \
          patch("cdo.cli.installer.open_claude_app"), \
-         patch("cdo.cli.installer.load_launch_agent"):
+         patch("cdo.cli.installer.load_launch_agent"), \
+         patch("cdo.cli.installer.load_web_mcp_launch_agent"):
         runner.invoke(main, [
             "install", "--base-dir", str(base),
             "--launch-agent-dir", str(la_base),
@@ -523,6 +543,7 @@ def test_restore_drops_mcp_entry(tmp_path):
     # Then restore.
     with patch("cdo.cli.installer.quit_claude_app"), \
          patch("cdo.cli.installer.unload_launch_agent"), \
+         patch("cdo.cli.installer.unload_web_mcp_launch_agent"), \
          patch("cdo.cli.installer.open_claude_app"):
         runner.invoke(main, [
             "restore", "--base-dir", str(base),

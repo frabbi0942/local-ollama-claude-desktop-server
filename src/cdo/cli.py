@@ -112,23 +112,23 @@ def install(launch: bool, autostart: bool,
         installer.quit_claude_app()
 
     click.echo(f"Writing Claude-3p config to {paths.config_file}")
-    # Register cdo-web-mcp INSIDE the gateway config — Claude Desktop's
-    # 3P-mode loader reads MCP servers from this same file (the
-    # "Credentials loaded from enterprise config { mcpServerCount: N }"
-    # log line proves it). A separate mcp.json file is silently ignored.
+    # Register cdo-web-mcp INSIDE the gateway config under the
+    # `managedMcpServers` field — that's the schema Claude Desktop's
+    # safeParse actually validates (discovered by reverse-engineering
+    # app.asar). It accepts only REMOTE MCP servers (URL + http/sse
+    # transport), so cdo-web-mcp must run as an SSE server (LaunchAgent
+    # below) and we register it by URL here.
     installer.write_claude3p_config(
         paths,
         gateway_url=gateway_url,
         gateway_api_key="cdo",
-        mcp_servers={
-            "cdo-web": {
-                "command": "cdo-web-mcp",
-                "env": {
-                    "CAMOFOX_URL": "http://localhost:9377",
-                    "CAMOFOX_USER_ID": "cdo-web-mcp",
-                },
+        managed_mcp_servers=[
+            {
+                "name": "cdo-web",
+                "url": "http://127.0.0.1:9378/sse",
+                "transport": "sse",
             },
-        },
+        ],
     )
 
     if autostart:
@@ -137,6 +137,20 @@ def install(launch: bool, autostart: bool,
         installer.write_launch_agent(la_paths, cdo_exec_path=exec_path)
         installer.load_launch_agent(la_paths)
         click.echo("✓ LaunchAgent loaded — cdo serve will start at login.")
+
+        # Also install the cdo-web-mcp LaunchAgent so the SSE server is
+        # actually reachable at the URL we just registered above.
+        web_mcp_la_paths = installer.WebMcpLaunchAgentPaths(
+            base_dir=launch_agent_dir or installer._default_launch_agent_dir())
+        web_mcp_exec = shutil.which("cdo-web-mcp") or sys.argv[0]
+        click.echo(
+            f"Installing web-mcp LaunchAgent at {web_mcp_la_paths.plist_file}")
+        installer.write_web_mcp_launch_agent(
+            web_mcp_la_paths, cdo_web_mcp_exec_path=web_mcp_exec)
+        installer.load_web_mcp_launch_agent(web_mcp_la_paths)
+        click.echo(
+            "✓ web-mcp LaunchAgent loaded — cdo-web-mcp will serve SSE on "
+            ":9378 at login.")
     else:
         click.echo("Skipping LaunchAgent install (--no-autostart)")
 
@@ -173,6 +187,12 @@ def restore(base_dir: Path | None, launch_agent_dir: Path | None) -> None:
     click.echo("Unloading LaunchAgent...")
     installer.unload_launch_agent(la_paths)
     installer.remove_launch_agent(la_paths)
+
+    web_mcp_la_paths = installer.WebMcpLaunchAgentPaths(
+        base_dir=launch_agent_dir or installer._default_launch_agent_dir())
+    click.echo("Unloading web-mcp LaunchAgent...")
+    installer.unload_web_mcp_launch_agent(web_mcp_la_paths)
+    installer.remove_web_mcp_launch_agent(web_mcp_la_paths)
 
     click.echo(f"Removing {paths.base_dir}")
     installer.remove_claude3p_config(paths)

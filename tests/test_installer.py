@@ -220,3 +220,75 @@ def test_wait_for_3p_bootstrap_returns_immediately_when_already_done(tmp_path: P
     assert wait_for_3p_bootstrap(paths, timeout=10.0) is True
     elapsed = time_module.monotonic() - start
     assert elapsed < 0.5, f"should return fast, took {elapsed}s"
+
+
+def test_write_web_mcp_launch_agent_creates_plist(tmp_path: Path):
+    """The cdo-web-mcp LaunchAgent plist must encode SSE transport, the
+    chosen port, and the cdo-web-mcp exec path so launchd starts it as
+    an HTTP/SSE server reachable at the URL we register in
+    managedMcpServers."""
+    from cdo.installer import (
+        WebMcpLaunchAgentPaths,
+        write_web_mcp_launch_agent,
+    )
+
+    paths = WebMcpLaunchAgentPaths(base_dir=tmp_path / "LaunchAgents")
+    write_web_mcp_launch_agent(
+        paths, cdo_web_mcp_exec_path="/usr/local/bin/cdo-web-mcp", port=9378)
+    assert paths.plist_file.exists()
+    content = paths.plist_file.read_text()
+    # Label and exec path
+    assert "com.cdo.web-mcp" in content
+    assert "/usr/local/bin/cdo-web-mcp" in content
+    # SSE transport via env var
+    assert "CDO_WEB_MCP_TRANSPORT" in content
+    assert "<string>sse</string>" in content
+    # Port via env var
+    assert "CDO_WEB_MCP_PORT" in content
+    assert "<string>9378</string>" in content
+    # Camofox env preserved
+    assert "CAMOFOX_URL" in content
+
+
+def test_write_web_mcp_launch_agent_uses_default_port(tmp_path: Path):
+    from cdo.installer import (
+        WebMcpLaunchAgentPaths,
+        write_web_mcp_launch_agent,
+    )
+
+    paths = WebMcpLaunchAgentPaths(base_dir=tmp_path / "LaunchAgents")
+    write_web_mcp_launch_agent(
+        paths, cdo_web_mcp_exec_path="/usr/local/bin/cdo-web-mcp")
+    content = paths.plist_file.read_text()
+    assert "<string>9378</string>" in content
+
+
+def test_remove_web_mcp_launch_agent_deletes_plist(tmp_path: Path):
+    from cdo.installer import (
+        WebMcpLaunchAgentPaths,
+        write_web_mcp_launch_agent,
+        remove_web_mcp_launch_agent,
+    )
+
+    paths = WebMcpLaunchAgentPaths(base_dir=tmp_path / "LaunchAgents")
+    write_web_mcp_launch_agent(
+        paths, cdo_web_mcp_exec_path="/usr/local/bin/cdo-web-mcp")
+    assert paths.plist_file.exists()
+    remove_web_mcp_launch_agent(paths)
+    assert not paths.plist_file.exists()
+
+
+def test_remove_web_mcp_launch_agent_idempotent(tmp_path: Path):
+    from cdo.installer import (
+        WebMcpLaunchAgentPaths,
+        remove_web_mcp_launch_agent,
+    )
+    paths = WebMcpLaunchAgentPaths(base_dir=tmp_path / "LaunchAgents")
+    remove_web_mcp_launch_agent(paths)  # no-op
+
+
+def test_web_mcp_launch_agent_default_paths_in_launch_agents_dir():
+    from cdo.installer import WebMcpLaunchAgentPaths
+    paths = WebMcpLaunchAgentPaths()
+    assert "LaunchAgents" in str(paths.base_dir)
+    assert paths.plist_file.name == "com.cdo.web-mcp.plist"

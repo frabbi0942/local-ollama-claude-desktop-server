@@ -38,14 +38,20 @@ def write_claude3p_config(
     *,
     gateway_url: str,
     gateway_api_key: str,
-    mcp_servers: dict | None = None,
+    managed_mcp_servers: list | None = None,
 ) -> None:
     """Write the gateway config files Claude.app reads in 3P mode.
 
-    Claude Desktop's [custom-3p] log line "Credentials loaded from
-    enterprise config { ... mcpServerCount: N }" shows that MCP servers
-    are loaded from the SAME file as the gateway credentials, NOT from
-    a separate mcp.json. So we merge `mcp_servers` into this file.
+    `managed_mcp_servers` is the LIST written into the `managedMcpServers`
+    field of the enterprise config (the schema Claude Desktop's safeParse
+    actually validates — discovered by reverse-engineering app.asar). Each
+    entry must have shape:
+        {name: str, url: str, transport: "http"|"sse",
+         oauth?: bool|object, headers?: dict[str, str]}
+
+    Note: only REMOTE MCP (http/sse over URL) is registrable via this
+    enterprise config. Local stdio MCP servers can only be configured
+    through Claude Desktop's "Developer Settings" UI.
     """
     paths.config_dir.mkdir(parents=True, exist_ok=True)
     cfg = {
@@ -54,8 +60,8 @@ def write_claude3p_config(
         "inferenceGatewayApiKey": gateway_api_key,
         "disableDeploymentModeChooser": True,
     }
-    if mcp_servers:
-        cfg["mcpServers"] = mcp_servers
+    if managed_mcp_servers:
+        cfg["managedMcpServers"] = managed_mcp_servers
     paths.config_file.write_text(json.dumps(cfg, indent=2))
     meta = {"entries": [_CONFIG_UUID]}
     paths.meta_file.write_text(json.dumps(meta))
@@ -163,6 +169,91 @@ def unload_launch_agent(paths: LaunchAgentPaths) -> None:
         subprocess.run(
             ["launchctl", "unload", "-w", str(paths.plist_file)],
             check=False,
+        )
+
+
+_WEB_MCP_LAUNCH_AGENT_LABEL = "com.cdo.web-mcp"
+
+
+@dataclass
+class WebMcpLaunchAgentPaths:
+    """Filesystem layout for the cdo-web-mcp LaunchAgent .plist."""
+
+    base_dir: Path = field(default_factory=_default_launch_agent_dir)
+
+    @property
+    def plist_file(self) -> Path:
+        return self.base_dir / f"{_WEB_MCP_LAUNCH_AGENT_LABEL}.plist"
+
+
+def write_web_mcp_launch_agent(
+    paths: WebMcpLaunchAgentPaths, *, cdo_web_mcp_exec_path: str,
+    port: int = 9378,
+) -> None:
+    """Write a LaunchAgent .plist that runs cdo-web-mcp as SSE on `port`.
+
+    The Claude Desktop enterprise config's `managedMcpServers` field only
+    accepts REMOTE MCP (URL-based, http/sse transport). To make our local
+    web-MCP server reachable that way, we run it as a long-lived SSE
+    server listening on 127.0.0.1:port via launchd.
+    """
+    paths.base_dir.mkdir(parents=True, exist_ok=True)
+    log_dir = Path.home() / "Library" / "Logs" / "cdo"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    plist = f"""\
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{_WEB_MCP_LAUNCH_AGENT_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{cdo_web_mcp_exec_path}</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>CDO_WEB_MCP_TRANSPORT</key>
+        <string>sse</string>
+        <key>CDO_WEB_MCP_PORT</key>
+        <string>{port}</string>
+        <key>CAMOFOX_URL</key>
+        <string>http://localhost:9377</string>
+        <key>CAMOFOX_USER_ID</key>
+        <string>cdo-web-mcp</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>{log_dir}/web-mcp.log</string>
+    <key>StandardErrorPath</key>
+    <string>{log_dir}/web-mcp.err.log</string>
+</dict>
+</plist>
+"""
+    paths.plist_file.write_text(plist)
+
+
+def remove_web_mcp_launch_agent(paths: WebMcpLaunchAgentPaths) -> None:
+    """Remove the cdo-web-mcp LaunchAgent .plist. No-op if absent."""
+    if paths.plist_file.exists():
+        paths.plist_file.unlink()
+
+
+def load_web_mcp_launch_agent(paths: WebMcpLaunchAgentPaths) -> None:
+    """Load the cdo-web-mcp LaunchAgent (start now, run at login)."""
+    subprocess.run(
+        ["launchctl", "load", "-w", str(paths.plist_file)], check=False,
+    )
+
+
+def unload_web_mcp_launch_agent(paths: WebMcpLaunchAgentPaths) -> None:
+    """Unload the cdo-web-mcp LaunchAgent. No-op if not loaded."""
+    if paths.plist_file.exists():
+        subprocess.run(
+            ["launchctl", "unload", "-w", str(paths.plist_file)], check=False,
         )
 
 

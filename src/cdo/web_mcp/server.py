@@ -20,8 +20,27 @@ client = CamofoxClient(_config)
 
 
 def run() -> None:
-    """Run the MCP server over stdio (the MCP spec's default transport)."""
+    """Run the MCP server. Transport defaults to stdio (Claude Desktop's
+    MCP host launches us via stdin/stdout). Set CDO_WEB_MCP_TRANSPORT=sse
+    and CDO_WEB_MCP_PORT to run as an SSE-over-HTTP server instead, which
+    is what Claude Desktop's `managedMcpServers` enterprise-config field
+    expects.
+    """
+    import os
     # Import tools for side effects so they register with `mcp`.
-    from cdo.web_mcp import tools  # noqa: F401  (registration side-effect)
+    from cdo.web_mcp import tools  # noqa: F401
 
-    mcp.run()
+    transport = os.environ.get("CDO_WEB_MCP_TRANSPORT", "stdio")
+    if transport == "stdio":
+        mcp.run()
+    elif transport == "sse":
+        port = int(os.environ.get("CDO_WEB_MCP_PORT", "9378"))
+        # FastMCP's settings include host/port for SSE transport.
+        mcp.settings.host = os.environ.get("CDO_WEB_MCP_HOST", "127.0.0.1")
+        mcp.settings.port = port
+        mcp.run(transport="sse")
+    else:
+        raise ValueError(
+            f"unknown CDO_WEB_MCP_TRANSPORT: {transport!r} "
+            f"(expected 'stdio' or 'sse')"
+        )
