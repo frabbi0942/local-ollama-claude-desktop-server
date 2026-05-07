@@ -28,6 +28,7 @@ dependencies = [
     "pypdfium2>=4.30",
     "click>=8.1",
     "mcp>=1.0",
+    "websockets>=12.0",
 ]
 
 [project.urls]
@@ -40,6 +41,7 @@ Changelog = "https://github.com/frabbi0942/cdo/blob/main/CHANGELOG.md"
 [project.scripts]
 cdo = "cdo.cli:main"
 cdo-web-mcp = "cdo.web_mcp:main"
+cdo-chrome-mcp = "cdo.chrome_mcp:main"
 
 [project.optional-dependencies]
 dev = [
