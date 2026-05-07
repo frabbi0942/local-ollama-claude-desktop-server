@@ -111,17 +111,22 @@ async def chrome_evaluate(url: str, expression: str) -> str:
 
 @mcp.tool()
 async def chrome_list_tabs() -> str:
-    """List all open Chrome tabs as JSON [{id, url, title}, ...]."""
+    """List all open Chrome tabs as JSON [{id, url, title}, ...].
+
+    Tabs without an "id" field (worker/browser targets that occasionally
+    surface) are skipped rather than crashing the tool.
+    """
     try:
         tabs = await client.list_tabs()
+        return json.dumps([
+            {"id": t["id"],
+             "url": t.get("url", ""),
+             "title": t.get("title", "")}
+            for t in tabs
+            if "id" in t
+        ], indent=2)
     except Exception as e:
         return _connection_error(e)
-    return json.dumps([
-        {"id": t["id"],
-         "url": t.get("url", ""),
-         "title": t.get("title", "")}
-        for t in tabs
-    ], indent=2)
 
 
 @mcp.tool()
@@ -145,4 +150,4 @@ async def chrome_close_tab(tab_id: str) -> str:
         await client.close_tab(tab_id)
         return f"closed {tab_id}"
     except Exception as e:
-        return f"chrome_close_tab failed: {e}"
+        return f"chrome_close_tab failed at {client._cfg.cdp_url}: {e}"

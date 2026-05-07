@@ -101,3 +101,22 @@ async def test_chrome_navigate_closes_tab_even_on_get_dom_failure(fake_client):
     from cdo.chrome_mcp.tools import chrome_navigate
     await chrome_navigate("https://example.com")
     fake_client.close_tab.assert_awaited_once_with("T1")
+
+
+async def test_chrome_list_tabs_skips_entries_missing_id(fake_client):
+    fake_client.list_tabs = AsyncMock(return_value=[
+        {"id": "ok", "url": "https://a.com", "title": "A", "type": "page"},
+        {"url": "https://no-id.com", "title": "no id"},          # missing id
+    ])
+    from cdo.chrome_mcp.tools import chrome_list_tabs
+    out = await chrome_list_tabs()
+    # Should include the ok tab; should NOT include "no-id.com"; should NOT raise
+    assert '"id": "ok"' in out
+    assert "no-id.com" not in out
+
+
+async def test_chrome_list_tabs_handles_chrome_offline(fake_client):
+    fake_client.list_tabs = AsyncMock(side_effect=Exception("ECONNREFUSED"))
+    from cdo.chrome_mcp.tools import chrome_list_tabs
+    out = await chrome_list_tabs()
+    assert "9222" in out or "Chrome" in out
