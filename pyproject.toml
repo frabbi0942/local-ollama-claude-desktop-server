@@ -13,10 +13,12 @@ dependencies = [
     "Pillow>=10.0",
     "pypdfium2>=4.30",
     "click>=8.1",
+    "mcp>=1.0",
 ]
 
 [project.scripts]
 cdo = "cdo.cli:main"
+cdo-web-mcp = "cdo.web_mcp:main"
 
 [project.optional-dependencies]
 dev = [
