@@ -10,11 +10,22 @@ Stateless across calls — each method opens its own httpx client.
 
 from __future__ import annotations
 
+import re
 from urllib.parse import quote
 
 import httpx
 
 from cdo.chrome_mcp.config import ChromeConfig
+
+
+class CdpError(RuntimeError):
+    """Raised when Chrome's DevTools endpoint returns an unexpected
+    status or is unreachable."""
+
+
+# Chrome target IDs are 32-hex but we accept any non-path-bearing
+# identifier — letters, digits, hyphens, underscores.
+_TAB_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 class CdpClient:
@@ -29,7 +40,10 @@ class CdpClient:
         cares about user-visible tabs."""
         async with httpx.AsyncClient(timeout=self._cfg.connect_timeout) as http:
             r = await http.get(f"{self._cfg.cdp_url}/json")
-            r.raise_for_status()
+            try:
+                r.raise_for_status()
+            except httpx.HTTPStatusError as e:
+                raise CdpError(f"list_tabs failed: {e}") from e
             data = r.json()
         return [t for t in data if t.get("type") == "page"]
 
@@ -42,14 +56,22 @@ class CdpClient:
         encoded = quote(url, safe=":/?&=")
         async with httpx.AsyncClient(timeout=self._cfg.connect_timeout) as http:
             r = await http.put(f"{self._cfg.cdp_url}/json/new?{encoded}")
-            r.raise_for_status()
+            try:
+                r.raise_for_status()
+            except httpx.HTTPStatusError as e:
+                raise CdpError(f"new_tab({url!r}) failed: {e}") from e
             return r.json()
 
     async def close_tab(self, tab_id: str) -> None:
         """Close a tab by id. Idempotent: a 404 (already closed) is
         treated as success. Raises on 5xx or other unexpected status."""
+        if not _TAB_ID_RE.match(tab_id):
+            raise CdpError(f"invalid tab_id: {tab_id!r}")
         async with httpx.AsyncClient(timeout=self._cfg.connect_timeout) as http:
             r = await http.get(f"{self._cfg.cdp_url}/json/close/{tab_id}")
             if r.status_code in (200, 404):
                 return
-            r.raise_for_status()
+            try:
+                r.raise_for_status()
+            except httpx.HTTPStatusError as e:
+                raise CdpError(f"close_tab({tab_id!r}) failed: {e}") from e

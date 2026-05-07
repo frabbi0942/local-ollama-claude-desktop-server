@@ -82,3 +82,41 @@ async def test_close_tab_raises_on_5xx(client):
     )
     with pytest.raises(Exception):
         await client.close_tab("x")
+
+
+async def test_close_tab_rejects_path_traversal(client):
+    """tab_id must be alphanumeric+_- only — slashes/dots cannot reach
+    the URL path."""
+    from cdo.chrome_mcp.cdp_client import CdpError
+    for malicious in ("../new", "x/../json/version", "a b", "x.y", ""):
+        with pytest.raises(CdpError, match="invalid tab_id"):
+            await client.close_tab(malicious)
+
+
+@respx.mock
+async def test_list_tabs_wraps_5xx_as_cdp_error(client):
+    from cdo.chrome_mcp.cdp_client import CdpError
+    respx.get("http://localhost:9222/json").mock(
+        return_value=Response(503, text="overloaded"))
+    with pytest.raises(CdpError, match="list_tabs failed"):
+        await client.list_tabs()
+
+
+@respx.mock
+async def test_new_tab_wraps_5xx_as_cdp_error(client):
+    from cdo.chrome_mcp.cdp_client import CdpError
+    respx.put("http://localhost:9222/json/new").mock(
+        return_value=Response(500, text="boom"))
+    with pytest.raises(CdpError, match="new_tab"):
+        await client.new_tab("https://example.com")
+
+
+@respx.mock
+async def test_close_tab_wraps_5xx_as_cdp_error(client):
+    """Existing test_close_tab_raises_on_5xx asserted bare Exception;
+    this version pins the wrapped CdpError."""
+    from cdo.chrome_mcp.cdp_client import CdpError
+    respx.get("http://localhost:9222/json/close/abcd1234").mock(
+        return_value=Response(500, text="boom"))
+    with pytest.raises(CdpError, match="close_tab"):
+        await client.close_tab("abcd1234")
