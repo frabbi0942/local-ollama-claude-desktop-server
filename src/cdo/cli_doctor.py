@@ -79,9 +79,59 @@ async def _run_async(cfg: Config) -> int:
             f"(needs OLLAMA_API_KEY one time)."
         )
 
+    # 5. MCP server reachability (informational — failures don't block).
+    # These run as separate LaunchAgent processes; if any aren't responding,
+    # the corresponding tools just won't work in Claude.
+    import httpx
+
+    _mcp_health_checks(httpx)
+
+    # 6. Chrome DevTools Protocol — informational.
+    # cdo-chrome-mcp depends on the user starting Chrome with
+    # --remote-debugging-port=9222. Surface that requirement here.
+    _chrome_cdp_health_check(httpx)
+
     if failures == 0:
         click.echo("\nAll checks passed.")
     else:
         click.echo(f"\n{failures} check(s) failed.")
 
     return failures
+
+
+def _mcp_health_checks(httpx_module) -> None:
+    """Probe the three MCP SSE endpoints. Informational only."""
+    for name, port, hint in (
+        ("cdo-web-mcp",    9378, "camofox-browser must be running for tools to work"),
+        ("cdo-chrome-mcp", 9379, "start Chrome with --remote-debugging-port=9222"),
+        ("cdo-mac-mcp",    9380, "safe mode (read-only + notification/open allowlist)"),
+    ):
+        url = f"http://127.0.0.1:{port}/sse"
+        try:
+            r = httpx_module.get(
+                url, timeout=2.0,
+                headers={"Accept": "text/event-stream"})
+            if r.status_code == 200:
+                click.echo(f"✓ {name} SSE on :{port} reachable — {hint}")
+            else:
+                click.echo(f"ℹ {name} on :{port} returned {r.status_code}")
+        except Exception:
+            click.echo(
+                f"ℹ {name} on :{port} unreachable — "
+                f"check `launchctl list | grep com.cdo`")
+
+
+def _chrome_cdp_health_check(httpx_module) -> None:
+    """Probe Chrome's DevTools Protocol endpoint. Informational only."""
+    try:
+        r = httpx_module.get(
+            "http://localhost:9222/json/version", timeout=2.0)
+        if r.status_code == 200:
+            browser = r.json().get("Browser", "?")
+            click.echo(f"✓ Chrome DevTools at :9222 reachable ({browser})")
+        else:
+            click.echo(f"ℹ Chrome :9222 returned {r.status_code}")
+    except Exception:
+        click.echo(
+            "ℹ Chrome not reachable on :9222 — start Chrome with "
+            "`--remote-debugging-port=9222` to enable cdo-chrome-mcp tools")
