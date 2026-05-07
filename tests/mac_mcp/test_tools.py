@@ -149,5 +149,64 @@ async def test_mac_open_url_accepts_http():
         return ""
     with patch("cdo.mac_mcp.tools.run_subprocess", side_effect=fake_run):
         from cdo.mac_mcp.tools import mac_open_url
-        await mac_open_url("http://localhost:8080")
-    assert captured["argv"] == ["open", "http://localhost:8080"]
+        await mac_open_url("http://example.com/page")
+    assert captured["argv"] == ["open", "http://example.com/page"]
+
+
+async def test_mac_notification_strips_newlines_in_input():
+    captured = {}
+    def fake_run(argv, **kw):
+        captured["argv"] = argv
+        return ""
+    with patch("cdo.mac_mcp.tools.run_subprocess", side_effect=fake_run):
+        from cdo.mac_mcp.tools import mac_notification
+        await mac_notification("line1\nline2", "body")
+    script = captured["argv"][2]
+    # Newline must be gone — neither literal \n in the script nor an
+    # escape sequence.
+    assert "\n" not in script.replace("\\n", "")
+    assert "line1line2" in script
+
+
+async def test_mac_open_url_rejects_localhost():
+    from cdo.mac_mcp.tools import mac_open_url
+    out = await mac_open_url("http://localhost:11434/api/generate")
+    assert "rejected" in out.lower()
+
+
+async def test_mac_open_url_rejects_127_0_0_1():
+    from cdo.mac_mcp.tools import mac_open_url
+    out = await mac_open_url("http://127.0.0.1:8080")
+    assert "rejected" in out.lower()
+
+
+async def test_mac_open_url_rejects_127_x_y_z():
+    """The whole 127.0.0.0/8 range is loopback."""
+    from cdo.mac_mcp.tools import mac_open_url
+    out = await mac_open_url("http://127.55.55.55/")
+    assert "rejected" in out.lower()
+
+
+async def test_mac_open_url_rejects_link_local_imds():
+    from cdo.mac_mcp.tools import mac_open_url
+    out = await mac_open_url("http://169.254.169.254/latest/meta-data/")
+    assert "rejected" in out.lower()
+
+
+async def test_mac_open_url_rejects_ipv6_loopback():
+    from cdo.mac_mcp.tools import mac_open_url
+    out = await mac_open_url("http://[::1]/")
+    assert "rejected" in out.lower()
+
+
+async def test_mac_open_url_still_accepts_public_https():
+    """The hostname check must not break public URLs."""
+    captured = {}
+    def fake_run(argv, **kw):
+        captured["argv"] = argv
+        return ""
+    with patch("cdo.mac_mcp.tools.run_subprocess", side_effect=fake_run):
+        from cdo.mac_mcp.tools import mac_open_url
+        out = await mac_open_url("https://example.com/path?q=1")
+    assert captured["argv"] == ["open", "https://example.com/path?q=1"]
+    assert "example.com" in out

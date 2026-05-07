@@ -21,9 +21,12 @@ def _applescript_escape(s: str) -> str:
     """Escape a string for safe interpolation into an AppleScript literal.
 
     AppleScript strings are double-quoted; escape backslashes first,
-    then double quotes. Newlines are allowed inside quoted strings, so
-    we leave them as-is.
+    then double quotes. Newlines and carriage returns are stripped
+    entirely — they're never legitimate in our one-liner scripts and
+    leaving them in is a brittle dependency on AS string-parsing
+    semantics.
     """
+    s = s.replace("\r", "").replace("\n", "")
     return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
@@ -99,12 +102,30 @@ async def mac_open_app(app_name: str) -> str:
 async def mac_open_url(url: str) -> str:
     """Open a URL in the default browser.
 
-    Only http:// and https:// URLs are accepted. Other schemes
-    (file://, ssh://, x-apple-*, etc.) could trigger app launches we
-    don't expose in safe mode and are rejected.
+    Only http:// and https:// URLs targeting public/internet hosts are
+    accepted. Other schemes (file://, ssh://, x-apple-*, etc.) and
+    loopback/link-local hosts (localhost, 127.0.0.1, ::1, 169.254.0.0/16)
+    are rejected — opening browser tabs at local services or IMDS
+    endpoints can leak credentials or trigger unauthenticated calls
+    against services running on the user's machine or network.
     """
     if not (url.startswith("http://") or url.startswith("https://")):
         return f"url scheme rejected (only http/https allowed): {url}"
+
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(url)
+    except Exception as e:
+        return f"url parse failed: {e}"
+
+    host = (parsed.hostname or "").lower()
+    if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1", ""):
+        return f"url rejected: loopback/empty host not allowed: {url}"
+    if host.startswith("127."):
+        return f"url rejected: loopback range not allowed: {url}"
+    if host.startswith("169.254."):
+        return f"url rejected: link-local (IMDS range) not allowed: {url}"
+
     try:
         run_subprocess(["open", url])
         return f"opened {url}"
