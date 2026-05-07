@@ -218,6 +218,18 @@ def restore(base_dir: Path | None, launch_agent_dir: Path | None) -> None:
     installer.unload_web_mcp_launch_agent(web_mcp_la_paths)
     installer.remove_web_mcp_launch_agent(web_mcp_la_paths)
 
+    chrome_mcp_la_paths = installer.ChromeMcpLaunchAgentPaths(
+        base_dir=launch_agent_dir or installer._default_launch_agent_dir())
+    click.echo("Unloading chrome-mcp LaunchAgent...")
+    installer.unload_chrome_mcp_launch_agent(chrome_mcp_la_paths)
+    installer.remove_chrome_mcp_launch_agent(chrome_mcp_la_paths)
+
+    mac_mcp_la_paths = installer.MacMcpLaunchAgentPaths(
+        base_dir=launch_agent_dir or installer._default_launch_agent_dir())
+    click.echo("Unloading mac-mcp LaunchAgent...")
+    installer.unload_mac_mcp_launch_agent(mac_mcp_la_paths)
+    installer.remove_mac_mcp_launch_agent(mac_mcp_la_paths)
+
     click.echo(f"Removing {paths.base_dir}")
     installer.remove_claude3p_config(paths)
 
