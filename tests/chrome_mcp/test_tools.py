@@ -131,3 +131,77 @@ async def test_chrome_list_tabs_handles_chrome_offline(fake_client):
     from cdo.chrome_mcp.tools import chrome_list_tabs
     out = await chrome_list_tabs()
     assert "9222" in out or "Chrome" in out
+
+
+async def test_chrome_navigate_reuses_existing_tab_for_same_url(fake_client):
+    """When chrome_navigate is called twice with the same URL, the
+    second call should NOT open a new tab — it should reuse the existing
+    one."""
+    fake_client.list_tabs = AsyncMock(return_value=[
+        {"id": "EXISTING", "url": "https://example.com",
+         "title": "Example", "type": "page",
+         "webSocketDebuggerUrl": "ws://localhost:9222/devtools/page/EXISTING"},
+    ])
+    from cdo.chrome_mcp.tools import chrome_navigate
+    out = await chrome_navigate("https://example.com")
+    assert "<body>ok</body>" in out
+    # No new_tab call — we reused
+    fake_client.new_tab.assert_not_awaited()
+    fake_client.list_tabs.assert_awaited()
+
+
+async def test_chrome_navigate_creates_tab_when_url_not_open(fake_client):
+    """If no tab matches, fall back to new_tab (existing behavior)."""
+    fake_client.list_tabs = AsyncMock(return_value=[
+        {"id": "OTHER", "url": "https://other.com", "type": "page",
+         "webSocketDebuggerUrl": "ws://x/OTHER"},
+    ])
+    from cdo.chrome_mcp.tools import chrome_navigate
+    await chrome_navigate("https://example.com")
+    fake_client.new_tab.assert_awaited_once_with("https://example.com")
+
+
+async def test_chrome_navigate_creates_tab_when_list_tabs_fails(fake_client):
+    """If list_tabs raises (transient CDP issue), still try to open
+    a new tab — don't break the tool entirely."""
+    fake_client.list_tabs = AsyncMock(side_effect=Exception("CDP hiccup"))
+    from cdo.chrome_mcp.tools import chrome_navigate
+    out = await chrome_navigate("https://example.com")
+    assert "<body>ok</body>" in out
+    fake_client.new_tab.assert_awaited_once_with("https://example.com")
+
+
+async def test_chrome_evaluate_reuses_existing_tab(fake_client):
+    """Same reuse behavior for chrome_evaluate."""
+    fake_client.list_tabs = AsyncMock(return_value=[
+        {"id": "EXISTING", "url": "https://example.com", "type": "page",
+         "webSocketDebuggerUrl": "ws://x/EXISTING"},
+    ])
+    from cdo.chrome_mcp.tools import chrome_evaluate
+    await chrome_evaluate("https://example.com", "document.title")
+    fake_client.new_tab.assert_not_awaited()
+
+
+async def test_chrome_screenshot_reuses_existing_tab(fake_client):
+    fake_client.list_tabs = AsyncMock(return_value=[
+        {"id": "EXISTING", "url": "https://example.com", "type": "page",
+         "webSocketDebuggerUrl": "ws://x/EXISTING"},
+    ])
+    from cdo.chrome_mcp.tools import chrome_screenshot
+    await chrome_screenshot("https://example.com")
+    fake_client.new_tab.assert_not_awaited()
+
+
+async def test_chrome_open_tab_always_opens_new(fake_client):
+    """chrome_open_tab is the explicit 'open a new tab' tool — it should
+    NOT reuse, even if a tab with the same URL already exists. The model
+    chose this tool deliberately when it wants a fresh tab."""
+    fake_client.list_tabs = AsyncMock(return_value=[
+        {"id": "EXISTING", "url": "https://example.com", "type": "page",
+         "webSocketDebuggerUrl": "ws://x/EXISTING"},
+    ])
+    from cdo.chrome_mcp.tools import chrome_open_tab
+    tab_id = await chrome_open_tab("https://example.com")
+    # new_tab was called (no reuse)
+    fake_client.new_tab.assert_awaited_once_with("https://example.com")
+    assert tab_id == "T1"  # the fixture's new_tab return

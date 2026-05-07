@@ -23,6 +23,32 @@ def _connection_error(detail: object) -> str:
     )
 
 
+async def _find_or_create_tab(url: str) -> dict:
+    """Return an existing tab pointing at `url`, or create a new one.
+
+    Why: the model often makes multiple calls against the same page —
+    `chrome_navigate(url)` to read DOM, then `chrome_evaluate(url, ...)`
+    to extract specific data. Without reuse, each call opens a new tab,
+    leaving the user with N copies of the same page in their browser.
+
+    Match is by exact URL string. Sites that redirect (e.g. ESPN
+    redirecting `espn.com` → `www.espn.com`) won't match after the
+    first navigation — that's an acceptable edge case; the model can
+    pass the canonical URL on subsequent calls.
+
+    If list_tabs fails for any reason, fall through to new_tab so a
+    transient CDP hiccup doesn't break tool calls.
+    """
+    try:
+        tabs = await client.list_tabs()
+        for t in tabs:
+            if t.get("url") == url and "webSocketDebuggerUrl" in t:
+                return t
+    except Exception:
+        pass
+    return await client.new_tab(url)
+
+
 @mcp.tool()
 async def chrome_navigate(url: str) -> str:
     """Open a webpage in the user's Chrome and return what's actually on it.
@@ -43,7 +69,9 @@ async def chrome_navigate(url: str) -> str:
     The tab opens in the user's Chrome (real cookies, real logged-in
     sessions, real fingerprint), waits for navigation + SPA hydration,
     and **stays open** so the user can see and interact with the page.
-    Use `chrome_list_tabs` and `chrome_close_tab` to clean up later.
+    Subsequent calls (chrome_evaluate, chrome_screenshot) for the SAME
+    URL will REUSE this tab, not open new ones. Use `chrome_list_tabs`
+    and `chrome_close_tab` to clean up later.
 
     Args:
         url: Full URL (http:// or https://).
@@ -53,7 +81,7 @@ async def chrome_navigate(url: str) -> str:
         reachable on its DevTools port.
     """
     try:
-        tab = await client.new_tab(url)
+        tab = await _find_or_create_tab(url)
     except Exception as e:
         return _connection_error(e)
     try:
@@ -76,12 +104,13 @@ async def chrome_screenshot(url: str) -> str:
       - debugging visual rendering issues
 
     The screenshot reflects the user's real Chrome (their fonts, their
-    extensions if any, their logged-in state). The tab **stays open**
-    so the user can see and interact with the page. Returns a data URL
-    (data:image/png;base64,...).
+    extensions if any, their logged-in state). If a tab is already open
+    at this URL it is REUSED; otherwise a new tab opens. The tab
+    **stays open** so the user can see and interact with the page.
+    Returns a data URL (data:image/png;base64,...).
     """
     try:
-        tab = await client.new_tab(url)
+        tab = await _find_or_create_tab(url)
     except Exception as e:
         return _connection_error(e)
     try:
@@ -99,16 +128,18 @@ async def chrome_evaluate(url: str, expression: str) -> str:
     The expression must return a JSON-serializable value. Functions,
     DOM nodes, and other non-serializable results return "null".
 
-    The tab **stays open** so the user can see and interact with the
-    page. Use chrome_close_tab(tab_id) for cleanup.
+    If a tab is already open at this URL it is REUSED — running multiple
+    `chrome_evaluate` calls against the same URL will all hit the same
+    tab, not open new ones. Use chrome_close_tab(tab_id) for cleanup.
 
     Args:
-        url: Full URL to load before evaluating.
+        url: Full URL to load before evaluating (or the URL of an
+            already-open tab, in which case the existing tab is reused).
         expression: JavaScript expression evaluated in the page's main
             context (e.g. `document.title`, `[...document.querySelectorAll('h1')].map(h=>h.textContent)`).
     """
     try:
-        tab = await client.new_tab(url)
+        tab = await _find_or_create_tab(url)
     except Exception as e:
         return _connection_error(e)
     try:
