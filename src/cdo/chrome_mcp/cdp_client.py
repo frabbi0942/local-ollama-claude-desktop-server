@@ -148,15 +148,26 @@ class CdpClient:
         """
         await self.send_command(ws_url, "Page.enable")
         doc = await self.send_command(ws_url, "DOM.getDocument")
-        node_id = doc["root"]["nodeId"]
+        node_id = doc.get("root", {}).get("nodeId")
+        if node_id is None:
+            raise CdpError(
+                f"DOM.getDocument response missing root.nodeId: {doc!r}")
         result = await self.send_command(
             ws_url, "DOM.getOuterHTML", {"nodeId": node_id})
-        return result["outerHTML"]
+        outer_html = result.get("outerHTML")
+        if outer_html is None:
+            raise CdpError(
+                f"DOM.getOuterHTML response missing outerHTML: {result!r}")
+        return outer_html
 
     async def screenshot(self, ws_url: str) -> bytes:
         """Capture the current viewport as a PNG, return raw bytes."""
         result = await self.send_command(ws_url, "Page.captureScreenshot")
-        return base64.standard_b64decode(result["data"])
+        data = result.get("data")
+        if data is None:
+            raise CdpError(
+                f"Page.captureScreenshot response missing data: {result!r}")
+        return base64.standard_b64decode(data)
 
     async def evaluate(self, ws_url: str, expression: str):
         """Evaluate `expression` in the page's main JS context.

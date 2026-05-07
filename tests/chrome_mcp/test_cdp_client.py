@@ -369,3 +369,42 @@ async def test_evaluate_returns_none_for_unserializable(client, monkeypatch):
     monkeypatch.setattr(CdpClient, "send_command", fake_send)
     out = await client.evaluate("ws://x/abc", "(()=>{})")
     assert out is None
+
+
+async def test_get_dom_raises_cdp_error_if_root_missing(client, monkeypatch):
+    from cdo.chrome_mcp.cdp_client import CdpError
+
+    async def fake_send(self, ws_url, method, params=None):
+        if method == "Page.enable":
+            return {}
+        if method == "DOM.getDocument":
+            return {"root": {}}  # no nodeId
+        raise AssertionError
+    monkeypatch.setattr(CdpClient, "send_command", fake_send)
+    with pytest.raises(CdpError, match="missing root.nodeId"):
+        await client.get_dom("ws://x/abc")
+
+
+async def test_get_dom_raises_cdp_error_if_outer_html_missing(client, monkeypatch):
+    from cdo.chrome_mcp.cdp_client import CdpError
+
+    async def fake_send(self, ws_url, method, params=None):
+        if method == "Page.enable": return {}
+        if method == "DOM.getDocument": return {"root": {"nodeId": 1}}
+        if method == "DOM.getOuterHTML": return {}  # no outerHTML
+        raise AssertionError
+    monkeypatch.setattr(CdpClient, "send_command", fake_send)
+    with pytest.raises(CdpError, match="missing outerHTML"):
+        await client.get_dom("ws://x/abc")
+
+
+async def test_screenshot_raises_cdp_error_if_data_missing(client, monkeypatch):
+    from cdo.chrome_mcp.cdp_client import CdpError
+
+    async def fake_send(self, ws_url, method, params=None):
+        if method == "Page.captureScreenshot":
+            return {}  # no data
+        raise AssertionError
+    monkeypatch.setattr(CdpClient, "send_command", fake_send)
+    with pytest.raises(CdpError, match="missing data"):
+        await client.screenshot("ws://x/abc")
