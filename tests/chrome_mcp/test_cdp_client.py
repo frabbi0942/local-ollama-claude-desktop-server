@@ -309,17 +309,13 @@ async def test_get_dom_uses_runtime_evaluate(client, monkeypatch):
     on document.documentElement.outerHTML."""
     captured = []
 
-    # First call: _wait_for_load probes readyState.
-    # Second call: read outerHTML.
-    states = ["complete"]  # ready immediately
-
     async def fake_send(self, ws_url, method, params=None):
         captured.append((method, params))
         if method == "Runtime.evaluate":
             expr = params.get("expression", "") if params else ""
-            if expr == "document.readyState":
-                value = states.pop(0) if states else "complete"
-                return {"result": {"value": value}}
+            if "about:blank" in expr and "readyState" in expr:
+                # _wait_for_load composite check — return True (ready)
+                return {"result": {"value": True}}
             if "outerHTML" in expr:
                 return {"result": {"value": "<html><body>hi</body></html>"}}
         raise AssertionError(f"unexpected method/params: {method} {params}")
@@ -329,11 +325,11 @@ async def test_get_dom_uses_runtime_evaluate(client, monkeypatch):
 
     assert html == "<html><body>hi</body></html>"
     methods = [m for m, _ in captured]
-    # All calls must be Runtime.evaluate — no DOM.* methods.
     assert all(m == "Runtime.evaluate" for m in methods), methods
-    # Was called for both readyState and outerHTML
     expressions = [p.get("expression", "") for _, p in captured]
-    assert any(e == "document.readyState" for e in expressions)
+    # Composite load check ran first
+    assert any("about:blank" in e for e in expressions)
+    # Then outerHTML
     assert any("outerHTML" in e for e in expressions)
 
 
@@ -393,8 +389,8 @@ async def test_get_dom_raises_cdp_error_if_outer_html_null(client, monkeypatch):
     async def fake_send(self, ws_url, method, params=None):
         if method == "Runtime.evaluate":
             expr = params.get("expression", "") if params else ""
-            if expr == "document.readyState":
-                return {"result": {"value": "complete"}}
+            if "about:blank" in expr:  # _wait_for_load composite check
+                return {"result": {"value": True}}
             # outerHTML evaluates to null on a page with no DOM
             return {"result": {"type": "object", "subtype": "null"}}
         raise AssertionError
@@ -411,8 +407,8 @@ async def test_get_dom_raises_cdp_error_on_non_string_result(client, monkeypatch
     async def fake_send(self, ws_url, method, params=None):
         if method == "Runtime.evaluate":
             expr = params.get("expression", "") if params else ""
-            if expr == "document.readyState":
-                return {"result": {"value": "complete"}}
+            if "about:blank" in expr:
+                return {"result": {"value": True}}
             return {"result": {"value": 42}}  # weird, but possible
         raise AssertionError
     monkeypatch.setattr(CdpClient, "send_command", fake_send)
@@ -434,42 +430,47 @@ async def test_screenshot_raises_cdp_error_if_data_missing(client, monkeypatch):
         await client.screenshot("ws://x/abc")
 
 
-async def test_get_dom_waits_for_document_ready(client, monkeypatch):
-    """get_dom should poll readyState before reading the DOM, so
-    fast-loading pages with stale initial state don't return empty."""
-    # readyState progression, then the outerHTML read.
-    state_responses = ["loading", "interactive", "complete"]
+async def test_get_dom_waits_for_page_to_navigate_and_render(client, monkeypatch):
+    """_wait_for_load polls a composite check (URL changed from
+    about:blank, readyState=complete, body.innerText > 100 chars).
+    get_dom should NOT read outerHTML until that composite returns True."""
+    # First two polls return False (still navigating / shell only),
+    # third returns True (ready).
+    composite_responses = [False, False, True]
     captured_expressions = []
 
     async def fake_send(self, ws_url, method, params=None):
         if method == "Runtime.evaluate":
             expr = params.get("expression", "") if params else ""
             captured_expressions.append(expr)
-            if expr == "document.readyState":
-                value = state_responses.pop(0) if state_responses else "complete"
+            if "about:blank" in expr:  # composite check
+                value = (composite_responses.pop(0)
+                         if composite_responses else True)
                 return {"result": {"value": value}}
             if "outerHTML" in expr:
                 return {"result": {"value": "<html>ready</html>"}}
-        raise AssertionError(f"unexpected method/params: {method} {params}")
+        raise AssertionError(f"unexpected: {method} {params}")
 
     monkeypatch.setattr(CdpClient, "send_command", fake_send)
     html = await client.get_dom("ws://x/abc")
     assert html == "<html>ready</html>"
-    # readyState polled at least 3 times before the outerHTML read
-    rs_count = captured_expressions.count("document.readyState")
-    assert rs_count >= 3
-    # outerHTML happens AFTER readyState=complete
+    # Composite check polled at least 3 times before outerHTML read
+    composite_calls = sum(
+        1 for e in captured_expressions if "about:blank" in e)
+    assert composite_calls >= 3
+    # outerHTML is the LAST call
     assert "outerHTML" in captured_expressions[-1]
 
 
 async def test_get_dom_proceeds_on_load_timeout(client, monkeypatch):
-    """If readyState never goes complete, _wait_for_load should still
-    return (silently) so the caller gets whatever DOM exists."""
+    """If the composite check never returns True (page never finishes
+    rendering), _wait_for_load should silently return on timeout so
+    the caller gets whatever DOM exists."""
     async def fake_send(self, ws_url, method, params=None):
         if method == "Runtime.evaluate":
             expr = params.get("expression", "") if params else ""
-            if expr == "document.readyState":
-                return {"result": {"value": "loading"}}
+            if "about:blank" in expr:
+                return {"result": {"value": False}}  # never ready
             if "outerHTML" in expr:
                 return {"result": {"value": "<html>partial</html>"}}
         return {}

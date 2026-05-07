@@ -140,29 +140,48 @@ class CdpClient:
                 f"{self._cfg.ws_timeout}s") from e
 
     async def _wait_for_load(
-        self, ws_url: str, timeout: float = 10.0,
+        self, ws_url: str, timeout: float = 15.0,
     ) -> None:
-        """Block until document.readyState == "complete" or timeout.
+        """Block until the page has navigated AND rendered substantial
+        content, or timeout.
 
-        Chrome's /json/new only triggers navigation; it doesn't wait for
-        load. Without this poll, get_dom/screenshot/evaluate often
-        capture about:blank or a half-loaded page.
+        Three conditions, all must be true:
+          1. `document.location.href !== "about:blank"` — navigation
+             has actually started. Chrome's /json/new returns the tab
+             handle BEFORE navigation begins, and the initial about:blank
+             page reports readyState=complete; without this gate
+             we'd return the blank tab's empty DOM.
+          2. `document.readyState === "complete"` — the initial page
+             load is done.
+          3. `document.body.innerText.length > 100` — the body has
+             actual rendered text. This is the SPA-hydration gate:
+             frameworks like Next.js / Vue mount an empty React root
+             at readyState=complete and only render content several
+             hundred ms later. The 100-char threshold catches this
+             without being so high that minimal pages fail it (a
+             typical "Hello world" page has 100+ chars including
+             whitespace). Pages that genuinely have <100 chars of
+             text will hit the timeout and return whatever's there.
 
-        Uses Runtime.evaluate (one-shot CDP command) instead of
-        Page.loadEventFired (event listener) to keep the
-        send_command-based architecture flat — events would require a
-        second receive-loop variant.
+        Uses Runtime.evaluate (one-shot CDP command) so we don't need
+        event-listening infrastructure. Polls every 200ms.
 
         Silently returns on timeout — content capture proceeds with
         whatever the page state is. Better to return partial content
         than to surface a confusing CdpError.
         """
+        check_expression = (
+            "(document.location.href !== 'about:blank' && "
+            "document.readyState === 'complete' && "
+            "!!document.body && "
+            "(document.body.innerText || '').length > 100)"
+        )
         deadline = asyncio.get_event_loop().time() + timeout
         while asyncio.get_event_loop().time() < deadline:
-            state = await self.evaluate(ws_url, "document.readyState")
-            if state == "complete":
+            ready = await self.evaluate(ws_url, check_expression)
+            if ready is True:
                 return
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(0.2)
 
     async def get_dom(self, ws_url: str) -> str:
         """Return the page's full outerHTML as a string.
