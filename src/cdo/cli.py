@@ -123,11 +123,12 @@ def install(launch: bool, autostart: bool,
         gateway_url=gateway_url,
         gateway_api_key="cdo",
         managed_mcp_servers=[
-            {
-                "name": "cdo-web",
-                "url": "http://127.0.0.1:9378/sse",
-                "transport": "sse",
-            },
+            {"name": "cdo-web",    "url": "http://127.0.0.1:9378/sse",
+             "transport": "sse"},
+            {"name": "cdo-chrome", "url": "http://127.0.0.1:9379/sse",
+             "transport": "sse"},
+            {"name": "cdo-mac",    "url": "http://127.0.0.1:9380/sse",
+             "transport": "sse"},
         ],
     )
 
@@ -138,8 +139,7 @@ def install(launch: bool, autostart: bool,
         installer.load_launch_agent(la_paths)
         click.echo("✓ LaunchAgent loaded — cdo serve will start at login.")
 
-        # Also install the cdo-web-mcp LaunchAgent so the SSE server is
-        # actually reachable at the URL we just registered above.
+        # cdo-web-mcp (port 9378)
         web_mcp_la_paths = installer.WebMcpLaunchAgentPaths(
             base_dir=launch_agent_dir or installer._default_launch_agent_dir())
         web_mcp_exec = shutil.which("cdo-web-mcp") or sys.argv[0]
@@ -148,9 +148,33 @@ def install(launch: bool, autostart: bool,
         installer.write_web_mcp_launch_agent(
             web_mcp_la_paths, cdo_web_mcp_exec_path=web_mcp_exec)
         installer.load_web_mcp_launch_agent(web_mcp_la_paths)
+        click.echo("✓ web-mcp LaunchAgent loaded (port 9378)")
+
+        # cdo-chrome-mcp (port 9379)
+        chrome_mcp_la_paths = installer.ChromeMcpLaunchAgentPaths(
+            base_dir=launch_agent_dir or installer._default_launch_agent_dir())
+        chrome_mcp_exec = shutil.which("cdo-chrome-mcp") or sys.argv[0]
         click.echo(
-            "✓ web-mcp LaunchAgent loaded — cdo-web-mcp will serve SSE on "
-            ":9378 at login.")
+            f"Installing chrome-mcp LaunchAgent at "
+            f"{chrome_mcp_la_paths.plist_file}")
+        installer.write_chrome_mcp_launch_agent(
+            chrome_mcp_la_paths, cdo_chrome_mcp_exec_path=chrome_mcp_exec)
+        installer.load_chrome_mcp_launch_agent(chrome_mcp_la_paths)
+        click.echo(
+            "✓ chrome-mcp LaunchAgent loaded (port 9379) — "
+            "start Chrome with --remote-debugging-port=9222 to enable")
+
+        # cdo-mac-mcp (port 9380, safe mode)
+        mac_mcp_la_paths = installer.MacMcpLaunchAgentPaths(
+            base_dir=launch_agent_dir or installer._default_launch_agent_dir())
+        mac_mcp_exec = shutil.which("cdo-mac-mcp") or sys.argv[0]
+        click.echo(
+            f"Installing mac-mcp LaunchAgent at "
+            f"{mac_mcp_la_paths.plist_file}")
+        installer.write_mac_mcp_launch_agent(
+            mac_mcp_la_paths, cdo_mac_mcp_exec_path=mac_mcp_exec)
+        installer.load_mac_mcp_launch_agent(mac_mcp_la_paths)
+        click.echo("✓ mac-mcp LaunchAgent loaded (port 9380, safe mode)")
     else:
         click.echo("Skipping LaunchAgent install (--no-autostart)")
 
