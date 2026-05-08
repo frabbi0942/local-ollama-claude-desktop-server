@@ -13,6 +13,7 @@ import base64
 import json
 
 from cdo.chrome_mcp.server import client, mcp
+from cdo.chrome_mcp.url_match import tabs_match
 
 
 def _connection_error(detail: object) -> str:
@@ -31,10 +32,12 @@ async def _find_or_create_tab(url: str) -> dict:
     to extract specific data. Without reuse, each call opens a new tab,
     leaving the user with N copies of the same page in their browser.
 
-    Match is by exact URL string. Sites that redirect (e.g. ESPN
-    redirecting `espn.com` → `www.espn.com`) won't match after the
-    first navigation — that's an acceptable edge case; the model can
-    pass the canonical URL on subsequent calls.
+    Match is via `tabs_match` (see url_match.py): scheme + hostname +
+    port + path must agree, query is enforced only if the model passed
+    one, fragment is ignored, hostname is case-insensitive. This
+    handles the dominant real-world failure mode — SPAs that push
+    `?param=...` onto the URL after load via history.pushState —
+    without conflating intentionally distinct query states.
 
     If list_tabs fails for any reason, fall through to new_tab so a
     transient CDP hiccup doesn't break tool calls.
@@ -42,7 +45,7 @@ async def _find_or_create_tab(url: str) -> dict:
     try:
         tabs = await client.list_tabs()
         for t in tabs:
-            if t.get("url") == url and "webSocketDebuggerUrl" in t:
+            if "webSocketDebuggerUrl" in t and tabs_match(url, t.get("url", "")):
                 return t
     except Exception:
         pass

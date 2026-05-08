@@ -206,6 +206,38 @@ async def test_chrome_screenshot_reuses_existing_tab(fake_client):
     fake_client.new_tab.assert_not_awaited()
 
 
+async def test_chrome_evaluate_reuses_tab_after_spa_url_drift(fake_client):
+    """Model navigates to /ai/image, the
+    SPA pushes ?model=... onto the tab via history.pushState, then a
+    follow-up chrome_evaluate(SAME url) must reuse that tab — not open
+    a duplicate. Pre-fix, exact-string match in _find_or_create_tab
+    failed here and a new tab was created on every call."""
+    fake_client.list_tabs = AsyncMock(return_value=[
+        {"id": "EXISTING",
+         "url": "https://higgsfield.ai/ai/image?model=nano-banana-pro",
+         "type": "page",
+         "webSocketDebuggerUrl": "ws://x/EXISTING"},
+    ])
+    from cdo.chrome_mcp.tools import chrome_evaluate
+    await chrome_evaluate("https://higgsfield.ai/ai/image", "document.title")
+    fake_client.new_tab.assert_not_awaited()
+
+
+async def test_chrome_evaluate_does_not_reuse_when_passed_query_differs(fake_client):
+    """Counterpart to the SPA-drift test: when the model EXPLICITLY
+    asks for a specific query string, a tab on the same path with a
+    different query is NOT the same tab. We must open a new one."""
+    fake_client.list_tabs = AsyncMock(return_value=[
+        {"id": "EXISTING",
+         "url": "https://example.com/search?q=A",
+         "type": "page",
+         "webSocketDebuggerUrl": "ws://x/EXISTING"},
+    ])
+    from cdo.chrome_mcp.tools import chrome_evaluate
+    await chrome_evaluate("https://example.com/search?q=B", "document.title")
+    fake_client.new_tab.assert_awaited_once_with("https://example.com/search?q=B")
+
+
 async def test_chrome_open_tab_always_opens_new(fake_client):
     """chrome_open_tab is the explicit 'open a new tab' tool — it should
     NOT reuse, even if a tab with the same URL already exists. The model
