@@ -46,16 +46,23 @@ def doctor() -> None:
               help="Open Claude.app in 3P mode after install.")
 @click.option("--autostart/--no-autostart", default=True,
               help="Install LaunchAgent so cdo serve runs at login.")
+@click.option("--import-default/--no-import-default", default=True,
+              help="Copy Claude Extensions + claude_desktop_config.json "
+                   "from your default Claude profile into Claude-3p.")
 @click.option("--base-dir", default=None,
               type=click.Path(file_okay=False, path_type=Path),
               help="Override Claude-3p base directory (test only).")
 @click.option("--launch-agent-dir", default=None,
               type=click.Path(file_okay=False, path_type=Path),
               help="Override LaunchAgent base directory (test only).")
+@click.option("--default-base-dir", default=None,
+              type=click.Path(file_okay=False, path_type=Path),
+              help="Override default Claude profile directory (test only).")
 @click.option("--cdo-exec", default=None,
               help="Path to cdo binary for LaunchAgent (defaults to which cdo).")
-def install(launch: bool, autostart: bool,
+def install(launch: bool, autostart: bool, import_default: bool,
             base_dir: Path | None, launch_agent_dir: Path | None,
+            default_base_dir: Path | None,
             cdo_exec: str | None) -> None:
     from cdo.config import load_config
 
@@ -131,6 +138,29 @@ def install(launch: bool, autostart: bool,
              "transport": "sse"},
         ],
     )
+
+    if import_default:
+        # Pull the user's existing connectors (Claude Extensions + local
+        # stdio MCP servers) over from the default Claude profile so 3P
+        # mode isn't a blank slate. We never overwrite existing 3p files
+        # — re-running install must be a no-op in that respect.
+        default_paths = installer.ClaudeDefaultPaths(
+            base_dir=default_base_dir
+            or installer._default_claude_default_dir())
+        click.echo(
+            f"Importing connectors from {default_paths.base_dir}...")
+        summary = installer.import_from_default_profile(
+            default_paths, paths)
+        if summary.extensions_copied or summary.mcp_servers_copied:
+            click.echo(
+                f"✓ Imported {summary.extensions_copied} extension(s) "
+                f"and {summary.mcp_servers_copied} stdio MCP server(s)")
+        else:
+            click.echo("  (nothing to import)")
+        for note in summary.skipped:
+            click.echo(f"  · skipped: {note}")
+    else:
+        click.echo("Skipping default-profile import (--no-import-default)")
 
     if autostart:
         exec_path = cdo_exec or shutil.which("cdo") or sys.argv[0]
@@ -236,6 +266,56 @@ def restore(base_dir: Path | None, launch_agent_dir: Path | None) -> None:
     click.echo("Reopening Claude.app in default mode...")
     installer.open_claude_app()
     click.echo("✓ Restored.")
+
+
+@main.command(
+    "import-from-default",
+    help="Copy connectors (Claude Extensions, claude_desktop_config.json) "
+         "from your default Claude profile into the Claude-3p profile.")
+@click.option("--overwrite/--no-overwrite", default=False,
+              help="Replace files that already exist in the 3p profile. "
+                   "Default: skip existing files.")
+@click.option("--base-dir", default=None,
+              type=click.Path(file_okay=False, path_type=Path),
+              help="Override Claude-3p base directory (test only).")
+@click.option("--default-base-dir", default=None,
+              type=click.Path(file_okay=False, path_type=Path),
+              help="Override default Claude profile directory (test only).")
+def import_from_default(overwrite: bool, base_dir: Path | None,
+                        default_base_dir: Path | None) -> None:
+    """Backfill connectors from the default profile.
+
+    Use this when you ran `cdo install` before the import feature
+    shipped, or when you've installed new extensions in the default
+    profile and want them mirrored into 3p.
+    """
+    paths = installer.Claude3pPaths(
+        base_dir=base_dir or installer._default_base_dir())
+    default_paths = installer.ClaudeDefaultPaths(
+        base_dir=default_base_dir or installer._default_claude_default_dir())
+
+    # Quit Claude first — Claude.app holds file handles on extension
+    # state while running, and copying open files can produce truncated
+    # JSON that the next launch then chokes on.
+    click.echo("Quitting Claude.app if running...")
+    installer.quit_claude_app()
+
+    click.echo(
+        f"Importing from {default_paths.base_dir} → {paths.base_dir}"
+        + (" (overwrite)" if overwrite else ""))
+    summary = installer.import_from_default_profile(
+        default_paths, paths, overwrite=overwrite)
+    if summary.extensions_copied or summary.mcp_servers_copied:
+        click.echo(
+            f"✓ Imported {summary.extensions_copied} extension(s) "
+            f"and {summary.mcp_servers_copied} stdio MCP server(s)")
+    else:
+        click.echo("  (nothing to import)")
+    for note in summary.skipped:
+        click.echo(f"  · skipped: {note}")
+    if not overwrite and any("already" in n for n in summary.skipped):
+        click.echo(
+            "  hint: re-run with --overwrite to replace existing 3p files")
 
 
 @main.command(help="Reopen Claude.app in 3P mode (profile must be bootstrapped).")

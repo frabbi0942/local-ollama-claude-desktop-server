@@ -79,6 +79,101 @@ def remove_claude3p_config(paths: Claude3pPaths) -> None:
         shutil.rmtree(paths.base_dir)
 
 
+def _default_claude_default_dir() -> Path:
+    return Path.home() / "Library" / "Application Support" / "Claude"
+
+
+@dataclass
+class ClaudeDefaultPaths:
+    """Filesystem layout of the user's *default* Claude.app profile.
+
+    Counterpart to `Claude3pPaths`. We never write into this directory —
+    it's read-only source for `import_from_default_profile()`.
+    """
+
+    base_dir: Path = field(default_factory=_default_claude_default_dir)
+
+
+@dataclass
+class ImportSummary:
+    """Result of `import_from_default_profile`. Used by the CLI to print
+    a human-readable summary; tests assert on the counts."""
+
+    extensions_copied: int = 0
+    mcp_servers_copied: int = 0
+    skipped: list[str] = field(default_factory=list)
+
+
+# Items we copy verbatim from the default profile. Each is one of:
+#   ("dir", relpath)  — directory tree
+#   ("file", relpath) — single file
+# Anything not on this list is intentionally NOT copied. In particular,
+# we EXCLUDE Electron runtime state (Cookies, Local State, IndexedDB,
+# Session Storage, Cache, *-journal, DIPS-wal, Preferences) — those are
+# tied to the source profile's encryption key and have on-disk locks;
+# copying them produces a wedged Claude-3p profile.
+_IMPORT_ITEMS: tuple[tuple[str, str], ...] = (
+    ("dir",  "Claude Extensions"),
+    ("dir",  "Claude Extensions Settings"),
+    ("file", "extensions-installations.json"),
+    ("file", "extensions-blocklist.json"),
+    ("file", "claude_desktop_config.json"),
+)
+
+
+def import_from_default_profile(
+    src: ClaudeDefaultPaths,
+    dst: Claude3pPaths,
+    *,
+    overwrite: bool = False,
+) -> ImportSummary:
+    """Copy importable connector/extension config from the default
+    Claude profile to the Claude-3p profile.
+
+    Behavior:
+      - Source items missing → recorded as skipped, no error.
+      - Destination already has the item + overwrite=False → skipped.
+      - Destination already has the item + overwrite=True → replaced.
+      - Electron runtime state is never touched (see `_IMPORT_ITEMS`).
+
+    Returns an `ImportSummary` so the CLI can report what happened
+    without re-walking the filesystem.
+    """
+    summary = ImportSummary()
+    if not src.base_dir.exists():
+        summary.skipped.append(f"source {src.base_dir} does not exist")
+        return summary
+    dst.base_dir.mkdir(parents=True, exist_ok=True)
+
+    for kind, rel in _IMPORT_ITEMS:
+        src_path = src.base_dir / rel
+        dst_path = dst.base_dir / rel
+        if not src_path.exists():
+            summary.skipped.append(f"{rel} (not in default profile)")
+            continue
+        if dst_path.exists() and not overwrite:
+            summary.skipped.append(f"{rel} (already in 3p profile)")
+            continue
+        if kind == "dir":
+            if dst_path.exists():
+                shutil.rmtree(dst_path)
+            shutil.copytree(src_path, dst_path)
+            if rel == "Claude Extensions":
+                summary.extensions_copied = sum(
+                    1 for child in dst_path.iterdir() if child.is_dir())
+        else:  # file
+            dst_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_path, dst_path)
+            if rel == "claude_desktop_config.json":
+                try:
+                    body = json.loads(dst_path.read_text())
+                    summary.mcp_servers_copied = len(
+                        body.get("mcpServers", {}) or {})
+                except (ValueError, OSError):
+                    pass
+    return summary
+
+
 # These files are written by Claude.app the first time it runs in 3P mode
 # and are evidence that bootstrap has already happened. If any one of them
 # exists, we can skip the `ollama launch claude-desktop` call (which now
