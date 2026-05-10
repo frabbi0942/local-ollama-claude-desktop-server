@@ -23,9 +23,6 @@ def _stub_side_effects(monkeypatch):
     monkeypatch.setattr(installer, "open_claude_app", lambda *a, **k: None)
     monkeypatch.setattr(installer, "load_launch_agent", lambda *a: None)
     monkeypatch.setattr(installer, "load_web_mcp_launch_agent", lambda *a: None)
-    monkeypatch.setattr(
-        installer, "load_chrome_mcp_launch_agent", lambda *a: None)
-    monkeypatch.setattr(installer, "load_mac_mcp_launch_agent", lambda *a: None)
 
 
 def _populate_default_profile(base: Path) -> None:

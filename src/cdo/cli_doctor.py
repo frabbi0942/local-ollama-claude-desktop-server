@@ -80,16 +80,11 @@ async def _run_async(cfg: Config) -> int:
         )
 
     # 5. MCP server reachability (informational — failures don't block).
-    # These run as separate LaunchAgent processes; if any aren't responding,
-    # the corresponding tools just won't work in Claude.
+    # cdo-web-mcp runs as a LaunchAgent; if it's not responding, the
+    # web_search / fetch_page / screenshot tools won't work in Claude.
     import httpx
 
     _mcp_health_checks(httpx)
-
-    # 6. Chrome DevTools Protocol — informational.
-    # cdo-chrome-mcp depends on the user starting Chrome with
-    # --remote-debugging-port=9222. Surface that requirement here.
-    _chrome_cdp_health_check(httpx)
 
     if failures == 0:
         click.echo("\nAll checks passed.")
@@ -100,7 +95,7 @@ async def _run_async(cfg: Config) -> int:
 
 
 def _mcp_health_checks(httpx_module) -> None:
-    """Probe the three MCP SSE endpoints. Informational only.
+    """Probe the cdo-web-mcp SSE endpoint. Informational only.
 
     SSE endpoints stream forever — we cannot use a plain `httpx.get`
     because it would wait for the server to close the connection and
@@ -108,9 +103,8 @@ def _mcp_health_checks(httpx_module) -> None:
     confirm 200 + text/event-stream, then close immediately.
     """
     for name, port, hint in (
-        ("cdo-web-mcp",    9378, "camofox-browser must be running for tools to work"),
-        ("cdo-chrome-mcp", 9379, "start Chrome with --remote-debugging-port=9222"),
-        ("cdo-mac-mcp",    9380, "safe mode (read-only + notification/open allowlist)"),
+        ("cdo-web-mcp", 9378,
+         "camofox-browser must be running for tools to work"),
     ):
         url = f"http://127.0.0.1:{port}/sse"
         try:
@@ -132,19 +126,3 @@ def _mcp_health_checks(httpx_module) -> None:
             click.echo(
                 f"ℹ {name} on :{port} unreachable — "
                 f"check `launchctl list | grep com.cdo`")
-
-
-def _chrome_cdp_health_check(httpx_module) -> None:
-    """Probe Chrome's DevTools Protocol endpoint. Informational only."""
-    try:
-        r = httpx_module.get(
-            "http://localhost:9222/json/version", timeout=2.0)
-        if r.status_code == 200:
-            browser = r.json().get("Browser", "?")
-            click.echo(f"✓ Chrome DevTools at :9222 reachable ({browser})")
-        else:
-            click.echo(f"ℹ Chrome :9222 returned {r.status_code}")
-    except Exception:
-        click.echo(
-            "ℹ Chrome not reachable on :9222 — start Chrome with "
-            "`--remote-debugging-port=9222` to enable cdo-chrome-mcp tools")

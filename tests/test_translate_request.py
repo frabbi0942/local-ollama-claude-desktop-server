@@ -204,40 +204,15 @@ def test_only_server_side_tools_means_no_tools_in_payload():
     assert out.tools is None
 
 
-def test_local_tool_guidance_injected_when_chrome_tool_present():
-    """When a chrome tool is in the tool list (with Claude Desktop's
+def test_local_tool_guidance_injected_when_web_tool_present():
+    """When a cdo-web tool is in the tool list (with Claude Desktop's
     `mcp__<server>__` prefix), the proxy should append a system message
-    redirecting the model to local MCP tools."""
+    redirecting the model away from Cloud-only `tabs_context_mcp`."""
     req = make_anth(
         system="You are Cowork.",
-        messages=[{"role": "user", "content": "open espn.com"}],
+        messages=[{"role": "user", "content": "search for X"}],
         tools=[{
             # Claude Desktop applies this prefix to managedMcpServers tools.
-            "name": "mcp__cdo-chrome__chrome_navigate",
-            "description": "Open URL",
-            "input_schema": {"type": "object",
-                             "properties": {"url": {"type": "string"}}},
-        }],
-    )
-    out = to_ollama_request(req, ollama_model="qwen3:32b")
-    system_msgs = [m for m in out.messages if m.role == "system"]
-    # Cowork's prompt + our injection = 2 system messages
-    assert len(system_msgs) == 2
-    assert system_msgs[0].content == "You are Cowork."
-    assert "tabs_context_mcp" in system_msgs[1].content
-    assert "chrome_navigate" in system_msgs[1].content
-    # User message must come AFTER both system messages
-    user_idx = next(i for i, m in enumerate(out.messages)
-                    if m.role == "user")
-    assert user_idx > 1
-
-
-def test_local_tool_guidance_injected_when_only_web_or_mac_tools():
-    """Injection triggers on ANY local MCP tool, not just chrome_*.
-    Also uses the prefixed-name form."""
-    req = make_anth(
-        messages=[{"role": "user", "content": "search"}],
-        tools=[{
             "name": "mcp__cdo-web__web_search",
             "description": "Search",
             "input_schema": {"type": "object",
@@ -246,8 +221,15 @@ def test_local_tool_guidance_injected_when_only_web_or_mac_tools():
     )
     out = to_ollama_request(req, ollama_model="qwen3:32b")
     system_msgs = [m for m in out.messages if m.role == "system"]
-    assert len(system_msgs) == 1
-    assert "tabs_context_mcp" in system_msgs[0].content
+    # Cowork's prompt + our injection = 2 system messages
+    assert len(system_msgs) == 2
+    assert system_msgs[0].content == "You are Cowork."
+    assert "tabs_context_mcp" in system_msgs[1].content
+    assert "DEPLOYMENT NOTE" in system_msgs[1].content
+    # User message must come AFTER both system messages
+    user_idx = next(i for i, m in enumerate(out.messages)
+                    if m.role == "user")
+    assert user_idx > 1
 
 
 def test_local_tool_guidance_NOT_injected_when_no_local_tools():
@@ -283,10 +265,10 @@ def test_local_tool_guidance_matches_bare_names_too():
     req = make_anth(
         messages=[{"role": "user", "content": "x"}],
         tools=[{
-            "name": "chrome_navigate",
-            "description": "open URL",
+            "name": "web_search",
+            "description": "Search",
             "input_schema": {"type": "object",
-                             "properties": {"url": {"type": "string"}}},
+                             "properties": {"query": {"type": "string"}}},
         }],
     )
     out = to_ollama_request(req, ollama_model="qwen3:32b")
@@ -295,21 +277,21 @@ def test_local_tool_guidance_matches_bare_names_too():
     assert "DEPLOYMENT NOTE" in system_msgs[0].content
 
 
-def test_local_tool_guidance_injection_mentions_prefixed_names():
-    """The injection text itself should reference the prefixed full
-    names (mcp__cdo-chrome__chrome_navigate) so the model can pick the
-    right entry from its tools list."""
+def test_local_tool_guidance_mentions_official_extensions():
+    """The injection text references the official 'Control Chrome' and
+    'Control Your Mac' extensions as the recommended path for chrome /
+    mac control — they replace the v0.4 cdo-chrome-mcp / cdo-mac-mcp."""
     req = make_anth(
         messages=[{"role": "user", "content": "x"}],
         tools=[{
-            "name": "mcp__cdo-chrome__chrome_navigate",
+            "name": "mcp__cdo-web__web_search",
             "description": "x",
             "input_schema": {"type": "object",
-                             "properties": {"url": {"type": "string"}}},
+                             "properties": {"query": {"type": "string"}}},
         }],
     )
     out = to_ollama_request(req, ollama_model="qwen3:32b")
     sys_content = next(m.content for m in out.messages if m.role == "system")
-    assert "mcp__cdo-chrome__chrome_navigate" in sys_content
+    assert "Control Chrome" in sys_content
+    assert "Control Your Mac" in sys_content
     assert "mcp__cdo-web__" in sys_content
-    assert "mcp__cdo-mac__" in sys_content

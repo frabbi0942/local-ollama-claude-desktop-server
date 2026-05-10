@@ -30,15 +30,22 @@ def _strip_toolu(anth_id: str) -> str:
 
 
 # System message we append AFTER any Cowork-provided system prompt to
-# redirect tool selection toward local MCP servers (cdo-web-mcp,
-# cdo-chrome-mcp, cdo-mac-mcp). Without this, local models trained on
-# Anthropic-style prompts strongly prefer the built-in `tabs_context_mcp`
-# / "Claude in Chrome" tools — which require a Cloud-only Anthropic
-# extension that isn't installed in 3P deployments. Every browser task
-# spends 1-2 turns hitting "extension isn't connected" before falling
-# back. This guidance fires before tool selection happens.
+# redirect tool selection toward whatever MCP/extension tools the
+# deployment actually has. Without this, local models trained on
+# Anthropic-style prompts strongly prefer the built-in
+# `tabs_context_mcp` / "Claude in Chrome" tools — which require a
+# Cloud-only Anthropic extension that isn't installed in 3P deployments.
+# Every browser task spends 1-2 turns hitting "extension isn't
+# connected" before falling back. This guidance fires before tool
+# selection happens.
 #
-# The cost is ~150 tokens per request. Cheap insurance.
+# Post-v0.5: chrome and mac control are provided by Anthropic's official
+# "Control Chrome" and "Control Your Mac" extensions, which `cdo install`
+# imports from the user's default profile. We don't enumerate their tool
+# names here — the model can read its own tools list. Listing tools that
+# may not be installed risks the model hallucinating them on calls.
+#
+# The cost is ~80 tokens per request. Cheap insurance.
 _LOCAL_TOOL_GUIDANCE = """
 DEPLOYMENT NOTE (cdo proxy injection):
 
@@ -48,49 +55,37 @@ tools DO NOT EXIST in this deployment — if you try to call them you
 will hallucinate a tool that isn't in your tools list. Calls will fail
 silently or return "extension isn't connected" errors. Do not call them.
 
-For browser/page tasks, use the actual MCP tools that ARE in your tools
-list. They have a `mcp__cdo-<server>__` prefix in their full names:
+For browser/page/system tasks, use the actual MCP tools that ARE in
+your tools list. Trust your tools list — every callable tool is in it.
+Common ones in this deployment:
 
-  - `mcp__cdo-chrome__chrome_navigate(url)` — opens URL in the user's
-    real Chrome, returns rendered DOM. Tab stays open. Use for
-    "look up X on Y site", "find current scores/news/prices",
-    "open X in chrome", "navigate to <site>", etc. PREFER THIS for
-    any browser-control task.
-  - `mcp__cdo-chrome__chrome_screenshot(url)` — PNG of the page.
-  - `mcp__cdo-chrome__chrome_evaluate(url, expression)` — runs JS,
-    returns JSON value. Use for structured extraction.
-  - `mcp__cdo-chrome__chrome_get_html(url)` — full outerHTML. AVOID
-    for heavy sites — chrome_navigate's text is usually enough and
-    avoids 5MB+ context-overflow payloads.
   - `mcp__cdo-web__web_search(query)` — privacy-respecting search via
     camofox.
   - `mcp__cdo-web__fetch_page(url)` — quick text fetch via camofox.
+  - Tools from "Control Chrome" (if installed) — for navigating /
+    screenshotting / extracting from the user's real Chrome.
+  - Tools from "Control Your Mac" (if installed) — for clipboard,
+    notifications, opening apps/URLs, etc.
 
-For URLs the user wants launched but not read, use
-`mcp__cdo-mac__mac_open_url(url)`.
-
-When picking a browser tool for "open X in chrome and read me Y", the
-correct tool is `mcp__cdo-chrome__chrome_navigate(url=...)`. Do not
-substitute Cowork's built-in `tabs` / `tabs_context_mcp` / "Claude in
-Chrome" — those will fail in this 3P deployment.
+When picking a browser tool for "open X in chrome and read me Y",
+prefer a Chrome-Control tool over Cowork's built-in `tabs` /
+`tabs_context_mcp` / "Claude in Chrome" — those will fail in this
+3P deployment.
 """.strip()
 
 
-# Names of tools registered by cdo's MCP servers. If ANY of these
-# appear in the request's tool list, we know the deployment has local
-# MCP servers available and can safely redirect the model to them.
+# Names of tools that signal the proxy should inject the deployment
+# note. We only list tools that we KNOW exist in this deployment
+# (cdo-web-mcp, which ships with cdo). Tools from the official
+# "Control Chrome" / "Control Your Mac" extensions are NOT enumerated
+# here — we don't know their exact names, and listing names whose
+# membership in the actual tools list we can't confirm risks the
+# model hallucinating a tool that isn't there.
+#
+# Matching is by suffix-after-`__`, so both prefixed
+# (`mcp__cdo-web__web_search`) and bare (`web_search`) names work.
 _LOCAL_MCP_TOOL_NAMES = frozenset({
-    # cdo-chrome-mcp
-    "chrome_navigate", "chrome_get_html", "chrome_screenshot",
-    "chrome_evaluate", "chrome_list_tabs", "chrome_open_tab",
-    "chrome_close_tab",
-    # cdo-web-mcp
     "web_search", "fetch_page", "screenshot",
-    # cdo-mac-mcp
-    "mac_clipboard_read", "mac_clipboard_write", "mac_notification",
-    "mac_open_app", "mac_open_url", "mac_list_running_apps",
-    "mac_get_frontmost_app", "mac_say", "mac_battery_status",
-    "mac_screen_info",
 })
 
 

@@ -2,6 +2,56 @@
 
 All notable changes to `cdo` are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [SemVer](https://semver.org/) (currently in `0.x` alpha territory, so minor-version bumps may break compatibility).
 
+## v0.5.0a0 — 2026-05-10
+
+This release is a **net simplification**: net code change is **−9 source files, −10 test files, +0 new logic**. The lever was the connector-import added in this same release: once `cdo install` mirrors the user's existing `Claude Extensions/` into the 3P profile, Anthropic's official **Control Chrome** and **Control Your Mac** extensions replace ~600 lines of cdo-maintained Python (the entire `cdo-chrome-mcp` and `cdo-mac-mcp` packages). The cdo footprint is now: **1 proxy + 1 MCP server (web) + the import step**.
+
+This is a **breaking change** for anyone running v0.4 — see [Migrating from v0.4](#migrating-from-v04) below.
+
+### Added
+
+- **Default-profile connector import** — `cdo install` now copies `Claude Extensions/`, `Claude Extensions Settings/`, `extensions-installations.json`, `extensions-blocklist.json`, and `claude_desktop_config.json` from `~/Library/Application Support/Claude/` into `~/Library/Application Support/Claude-3p/`. Whitelist-driven, so Electron runtime state (`Cookies`, `Local State`, `IndexedDB/`, `Cache/`, `*-journal`, `DIPS-wal`) is never touched — copying any of those would corrupt the 3P profile. Non-destructive: existing 3p files are skipped (re-running `cdo install` is safe). Pass `--no-import-default` to skip; pass `--default-base-dir` for tests.
+- **`cdo import-from-default` standalone subcommand** — for users who installed before this feature shipped, or who installed new extensions in the default profile and want them mirrored into 3p without rerunning `cdo install`. `--overwrite` force-replaces.
+- **`installer.ClaudeDefaultPaths` + `ImportSummary` + `import_from_default_profile()`** — pure, side-effect-only API so the CLI can drive it and tests can verify with `tmp_path`. `ImportSummary` returns `{extensions_copied, mcp_servers_copied, skipped[]}` for human-readable reporting.
+
+### Removed (breaking)
+
+- **`cdo-chrome-mcp` package + the `cdo chrome` subcommand** — both gone. Chrome control is now provided by Anthropic's official **Control Chrome** Claude Extension, which `cdo install` imports from your default profile. The user no longer needs a side Chrome with `--remote-debugging-port=9222`; the official extension handles its own browser control.
+- **`cdo-mac-mcp` package** — gone. macOS automation is now provided by Anthropic's official **Control Your Mac** Claude Extension. The DANGER_MODE / safe-mode allowlist machinery is no longer relevant — Anthropic owns the safety surface for that extension.
+- **`websockets` runtime dependency** — only `cdo-chrome-mcp` (CDP client) used it. Drops one transitive.
+- **`cdo-chrome-mcp` and `cdo-mac-mcp` console scripts** in `pyproject.toml`.
+- **`installer.ChromeMcpLaunchAgentPaths` / `MacMcpLaunchAgentPaths`** + their `write/remove/load/unload` quartets (~170 lines).
+- **`com.cdo.chrome-mcp.plist` / `com.cdo.mac-mcp.plist`** — no longer written by `cdo install`. `cdo restore` cleans them up best-effort if they exist (so v0.4 → v0.5 upgrade is `cdo restore && cdo install`).
+- **Chrome CDP / chrome-mcp / mac-mcp probes in `cdo doctor`** — the `:9222` / `:9379` / `:9380` checks are gone. `doctor` now only probes `:9378` (cdo-web-mcp).
+
+### Changed
+
+- **`cdo install` writes ONE managedMcpServer**, not three. Only `cdo-web` (`http://127.0.0.1:9378/sse`) is registered now. Chrome and Mac control come in via the imported `.dxt` extensions.
+- **Tier-B prompt injection simplified.** `_LOCAL_MCP_TOOL_NAMES` shrunk from 21 names (chrome_*/web_*/mac_*) to 3 (`web_search`, `fetch_page`, `screenshot`). The injection text no longer enumerates chrome/mac tool names — that was speculative listing, since "Control Chrome" / "Control Your Mac" own those names and may change them between extension versions. Listing names whose presence in the actual tools list we can't verify risked the model hallucinating them on calls. Token cost dropped ~150 → ~80 per request.
+- **Bootstrap step list in README** is now 6 steps instead of 5 (the import step was inserted between gateway-config write and LaunchAgent install).
+
+### Migrating from v0.4
+
+```bash
+cdo restore   # cleans up Claude-3p + the legacy chrome-mcp / mac-mcp LaunchAgents
+cdo install --launch
+```
+
+That's it. `cdo install` will mirror your default-profile extensions, including "Control Chrome" / "Control Your Mac" if you have them installed. If you don't have them yet:
+
+1. Open Claude.app in your *default* profile (no `--user-data-dir`).
+2. Settings → Extensions → install **Control Chrome** and **Control Your Mac**.
+3. `cdo import-from-default` to sync them into 3P.
+4. `cdo launch` to restart Claude in 3P mode.
+
+The `cdo chrome` subcommand is gone — driving the official extension does not require a side Chrome with the DevTools port.
+
+### Internal
+
+- 201 tests passing (down from 334). The drop is the removed `tests/chrome_mcp/` (50 tests), `tests/mac_mcp/` (52 tests), `test_installer_chrome_mcp.py` (8), `test_installer_mac_mcp.py` (8), `test_cli_chrome.py` (6), `test_cli_install_chrome_mac.py` (3), `test_cli_restore_chrome_mac.py` (6) — about 133 tests covering ~600 lines of removed code. Net coverage of remaining code is unchanged.
+- New tests: 9 in `test_installer_import.py` (pure-function behavior including the regression test that Cookies/Local State/Cache are NEVER copied), 3 in `test_cli_install_import.py` (install integration + `--no-import-default` + no-clobber), 3 in `test_cli_import_from_default.py` (standalone command + `--overwrite` + Claude-quit-before-copy).
+- Tier-B test rewrite: 5 tests in `test_translate_request.py` updated to match the leaner injection (web-only trigger list, "Control Chrome"/"Control Your Mac" mentioned in injection text rather than enumerated tool names).
+
 ## v0.4.0a0 — 2026-05-07
 
 This release follows from the first end-to-end Cowork tests of v0.3.0a0 — every change here was driven by an observed real-world failure, not a hypothetical. Five fixes + two genuinely new features.

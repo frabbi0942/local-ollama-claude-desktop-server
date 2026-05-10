@@ -130,11 +130,7 @@ def install(launch: bool, autostart: bool, import_default: bool,
         gateway_url=gateway_url,
         gateway_api_key="cdo",
         managed_mcp_servers=[
-            {"name": "cdo-web",    "url": "http://127.0.0.1:9378/sse",
-             "transport": "sse"},
-            {"name": "cdo-chrome", "url": "http://127.0.0.1:9379/sse",
-             "transport": "sse"},
-            {"name": "cdo-mac",    "url": "http://127.0.0.1:9380/sse",
+            {"name": "cdo-web", "url": "http://127.0.0.1:9378/sse",
              "transport": "sse"},
         ],
     )
@@ -179,32 +175,6 @@ def install(launch: bool, autostart: bool, import_default: bool,
             web_mcp_la_paths, cdo_web_mcp_exec_path=web_mcp_exec)
         installer.load_web_mcp_launch_agent(web_mcp_la_paths)
         click.echo("✓ web-mcp LaunchAgent loaded (port 9378)")
-
-        # cdo-chrome-mcp (port 9379)
-        chrome_mcp_la_paths = installer.ChromeMcpLaunchAgentPaths(
-            base_dir=launch_agent_dir or installer._default_launch_agent_dir())
-        chrome_mcp_exec = shutil.which("cdo-chrome-mcp") or sys.argv[0]
-        click.echo(
-            f"Installing chrome-mcp LaunchAgent at "
-            f"{chrome_mcp_la_paths.plist_file}")
-        installer.write_chrome_mcp_launch_agent(
-            chrome_mcp_la_paths, cdo_chrome_mcp_exec_path=chrome_mcp_exec)
-        installer.load_chrome_mcp_launch_agent(chrome_mcp_la_paths)
-        click.echo(
-            "✓ chrome-mcp LaunchAgent loaded (port 9379) — "
-            "start Chrome with --remote-debugging-port=9222 to enable")
-
-        # cdo-mac-mcp (port 9380, safe mode)
-        mac_mcp_la_paths = installer.MacMcpLaunchAgentPaths(
-            base_dir=launch_agent_dir or installer._default_launch_agent_dir())
-        mac_mcp_exec = shutil.which("cdo-mac-mcp") or sys.argv[0]
-        click.echo(
-            f"Installing mac-mcp LaunchAgent at "
-            f"{mac_mcp_la_paths.plist_file}")
-        installer.write_mac_mcp_launch_agent(
-            mac_mcp_la_paths, cdo_mac_mcp_exec_path=mac_mcp_exec)
-        installer.load_mac_mcp_launch_agent(mac_mcp_la_paths)
-        click.echo("✓ mac-mcp LaunchAgent loaded (port 9380, safe mode)")
     else:
         click.echo("Skipping LaunchAgent install (--no-autostart)")
 
@@ -248,17 +218,18 @@ def restore(base_dir: Path | None, launch_agent_dir: Path | None) -> None:
     installer.unload_web_mcp_launch_agent(web_mcp_la_paths)
     installer.remove_web_mcp_launch_agent(web_mcp_la_paths)
 
-    chrome_mcp_la_paths = installer.ChromeMcpLaunchAgentPaths(
-        base_dir=launch_agent_dir or installer._default_launch_agent_dir())
-    click.echo("Unloading chrome-mcp LaunchAgent...")
-    installer.unload_chrome_mcp_launch_agent(chrome_mcp_la_paths)
-    installer.remove_chrome_mcp_launch_agent(chrome_mcp_la_paths)
-
-    mac_mcp_la_paths = installer.MacMcpLaunchAgentPaths(
-        base_dir=launch_agent_dir or installer._default_launch_agent_dir())
-    click.echo("Unloading mac-mcp LaunchAgent...")
-    installer.unload_mac_mcp_launch_agent(mac_mcp_la_paths)
-    installer.remove_mac_mcp_launch_agent(mac_mcp_la_paths)
+    # Best-effort cleanup of legacy chrome-mcp / mac-mcp LaunchAgents
+    # left behind by pre-v0.5 installs. New installs never write these.
+    for legacy_label in ("com.cdo.chrome-mcp", "com.cdo.mac-mcp"):
+        legacy_plist = (launch_agent_dir
+                        or installer._default_launch_agent_dir()
+                        ) / f"{legacy_label}.plist"
+        if legacy_plist.exists():
+            click.echo(f"Cleaning up legacy LaunchAgent {legacy_label}...")
+            import subprocess
+            subprocess.run(
+                ["launchctl", "unload", "-w", str(legacy_plist)], check=False)
+            legacy_plist.unlink()
 
     click.echo(f"Removing {paths.base_dir}")
     installer.remove_claude3p_config(paths)
@@ -342,72 +313,6 @@ def launch() -> None:
     time.sleep(2)
     installer.open_claude_app(user_data_dir=paths.base_dir)
     click.echo(f"✓ Claude.app opened in 3P mode (profile = {paths.base_dir})")
-
-
-@main.command(help="Launch a side Chrome bound to --remote-debugging-port (for cdo-chrome-mcp).")
-@click.option("--port", type=int, default=9222,
-              help="DevTools Protocol port (default 9222, matches cdo-chrome-mcp).")
-@click.option("--user-data-dir", default=None,
-              help="Chrome profile directory (default ~/.chrome-cdp).")
-def chrome(port: int, user_data_dir: str | None) -> None:
-    """Spawn a side Chrome bound to a DevTools port.
-
-    macOS LaunchServices is unreliable for `open -na ... --args
-    --remote-debugging-port=...` — when Chrome is already running,
-    LaunchServices treats the second invocation as a focus request
-    and discards the flags. This command exec's the Chrome binary
-    directly via subprocess.Popen so the flags definitely take effect.
-
-    The spawned Chrome runs alongside any existing Chrome (separate
-    user-data-dir = independent profile, so cookies/extensions won't
-    collide). It's the surface cdo-chrome-mcp talks to.
-    """
-    import subprocess
-
-    chrome_bin = (
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    )
-    if not Path(chrome_bin).exists():
-        click.echo(f"✗ Chrome not found at {chrome_bin}")
-        click.echo("  Install Google Chrome from https://google.com/chrome")
-        raise SystemExit(1)
-
-    profile_dir = Path(user_data_dir or (Path.home() / ".chrome-cdp"))
-    profile_dir.mkdir(parents=True, exist_ok=True)
-
-    log_path = Path("/tmp") / f"chrome-cdp-{port}.log"
-
-    click.echo(
-        f"Launching Chrome on port {port} with profile {profile_dir}...")
-    log_fp = log_path.open("w")
-    subprocess.Popen(
-        [chrome_bin, f"--remote-debugging-port={port}",
-         f"--user-data-dir={profile_dir}"],
-        stdout=log_fp,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
-
-    # Poll until the DevTools endpoint responds, up to 10s.
-    import httpx as _httpx
-    deadline = time.monotonic() + 10.0
-    while time.monotonic() < deadline:
-        try:
-            r = _httpx.get(f"http://localhost:{port}/json/version",
-                           timeout=1.0)
-            if r.status_code == 200:
-                browser = r.json().get("Browser", "?")
-                click.echo(f"✓ Chrome ready on :{port} ({browser})")
-                click.echo(f"  Logs: {log_path}")
-                return
-        except Exception:
-            pass
-        time.sleep(0.3)
-
-    click.echo(
-        f"⚠ Chrome did not respond on :{port} within 10s. "
-        f"Check {log_path} for errors.")
-    raise SystemExit(1)
 
 
 @main.command(help="List configured aliases (alias → ollama tag).")

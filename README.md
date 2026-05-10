@@ -3,15 +3,14 @@
 > **Open-source replacement for Ollama's gated cloud-only `ollama launch claude-desktop` feature.** Run Claude Desktop (including Cowork, with real web search) entirely on your local Ollama models.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Status: v0.4.0 alpha](https://img.shields.io/badge/Status-v0.4.0_alpha-orange)
-![Tests: 334 passing](https://img.shields.io/badge/Tests-334_passing-brightgreen)
+![Status: v0.5.0 alpha](https://img.shields.io/badge/Status-v0.5.0_alpha-orange)
+![Tests: 201 passing](https://img.shields.io/badge/Tests-201_passing-brightgreen)
 
 ## What you get
 
 - **Full Claude Desktop UX** — chat, Cowork agent sessions, tool calling, vision, PDF documents — all routing inference to your local Ollama models instead of Anthropic's cloud.
 - **Real web search inside Cowork**, powered by [camofox-browser](https://github.com/jo-inc/camofox-browser) (a fingerprint-spoofed Firefox built for AI agents). Not an LLM hallucination of search results — actual DuckDuckGo HTML scraped through a real browser.
-- **Real Chrome control** via Chrome DevTools Protocol — `chrome_navigate`, `chrome_screenshot`, `chrome_evaluate` against your actual Chrome (logged-in sessions, real cookies). Start Chrome once with `--remote-debugging-port=9222`.
-- **macOS automation (safe mode)** — clipboard, notifications, open app/URL, list running apps, frontmost app, text-to-speech, battery + screen info. No file paths, no arbitrary AppleScript — those are gated behind a future danger-mode flag.
+- **Your existing Claude Extensions carry over** — `cdo install` copies `Claude Extensions/` and `claude_desktop_config.json` from your default Claude profile into the 3P profile. So Filesystem, Figma, iMessage, **Anthropic's official "Control Chrome"**, **Anthropic's official "Control Your Mac"**, and any local stdio MCP servers you've added all keep working in 3P mode (see [What carries over from your default profile](#what-carries-over-from-your-default-profile)).
 - **One-command install** on macOS: `cdo install --launch`.
 - **Fully offline after first-run bootstrap** — only the initial `ollama launch claude-desktop` step needs an Ollama account. Every subsequent restart works without internet.
 
@@ -32,16 +31,14 @@ Claude Desktop (3P mode)
    │                                              │
    │                                              └──Firefox──► real internet
    │
-   ├──MCP/SSE──► cdo-chrome-mcp (:9379) ──CDP──► Chrome (:9222)
-   │                                              │
-   │                                              └──your real browser session
-   │
-   └──MCP/SSE──► cdo-mac-mcp (:9380) ──subprocess──► osascript / pbcopy / open
-                                                       │
-                                                       └──macOS automation (safe mode)
+   └──Claude Extensions (.dxt) imported from your default profile
+        ├── "Control Chrome" (Anthropic) — drives your real Chrome
+        ├── "Control Your Mac" (Anthropic) — clipboard / open / etc.
+        ├── Filesystem, Figma, iMessage, … (whatever you've installed)
+        └── any local stdio MCP server in claude_desktop_config.json
 ```
 
-Five local services running side by side, no telemetry to Anthropic for inference, no Ollama Cloud subscription, no Anthropic API key burn.
+No telemetry to Anthropic for inference, no Ollama Cloud subscription, no Anthropic API key burn. Chrome and Mac control are provided by Anthropic's official extensions — install them once in your default Claude profile (Settings → Extensions) and `cdo install` mirrors them into the 3P profile.
 
 ## Quick start
 
@@ -77,24 +74,20 @@ This:
 2. Waits for the profile to fully initialize
 3. Writes the local-proxy gateway config (with the correct `appliedId` schema and `managedMcpServers` array — see [docs/INTERNALS.md](docs/INTERNALS.md))
 4. **Imports your existing connectors from the default Claude profile** — `Claude Extensions/`, `Claude Extensions Settings/`, `extensions-installations.json`, and `claude_desktop_config.json` are copied into `Claude-3p/` so 3P mode isn't a blank slate. Existing 3p files are never overwritten (re-running `cdo install` is safe). Pass `--no-import-default` to skip. See [What carries over from your default profile](#what-carries-over-from-your-default-profile) for the details and one important caveat.
-5. Installs **four** LaunchAgents: `cdo serve` (proxy), `cdo-web-mcp` (camofox web tools), `cdo-chrome-mcp` (Chrome control via DevTools Protocol), `cdo-mac-mcp` (macOS automation, safe-mode allowlist)
+5. Installs **two** LaunchAgents: `cdo serve` (proxy), `cdo-web-mcp` (camofox web tools)
 6. Reopens Claude.app pointed at the 3P profile
 
-`cdo doctor` verifies everything is healthy — should show six ✓ marks (Ollama + 3 MCP servers + bootstrap state + Chrome :9222 if running).
+`cdo doctor` verifies everything is healthy — should show ✓ marks for Ollama, the cdo-web-mcp server, and bootstrap state.
 
-### Enable Chrome control (optional but recommended)
+### Chrome and Mac control (recommended)
 
-If you want the model to drive your real Chrome (the `chrome_navigate`, `chrome_screenshot`, `chrome_evaluate` tools), launch a side Chrome with the DevTools port:
+Install Anthropic's official **"Control Chrome"** and **"Control Your Mac"** extensions in your *default* Claude profile (Settings → Extensions → search and install). On the next `cdo install` (or `cdo import-from-default`), they get copied into the 3P profile and become available in 3P mode.
 
-```bash
-cdo chrome
-```
+These two extensions cover everything the v0.4-era `cdo-chrome-mcp` and `cdo-mac-mcp` did — DOM extraction, screenshotting, JS evaluation, clipboard, notifications, opening apps, etc. — and they're maintained by Anthropic, so they stay in sync with the rest of the Claude Desktop UX.
 
-This opens a separate Chrome instance with `--remote-debugging-port=9222` and `--user-data-dir=~/.chrome-cdp` so it doesn't conflict with your normal Chrome. Tabs the model opens stay visible in this window — you can watch and interact with them. Re-running `cdo chrome` is safe if the side instance has been closed.
+> If you previously installed cdo v0.4 and have the legacy `com.cdo.chrome-mcp` / `com.cdo.mac-mcp` LaunchAgents loaded, `cdo restore` cleans them up automatically.
 
-> **Note**: macOS's `open -na "Google Chrome" --args ...` is unreliable when Chrome is already running — LaunchServices treats it as a focus request and discards the flags. `cdo chrome` exec's the binary directly to bypass this.
-
-The first time the model tries to use a cdo tool inside Cowork, Claude Desktop will prompt for permission. Pick **Always allow** — these are local tools running in your own machine.
+The first time the model uses one of these extensions inside Cowork, Claude Desktop will prompt for permission. Pick **Always allow** — these run in your own machine.
 
 ### Subsequent runs
 
@@ -102,7 +95,7 @@ The first time the model tries to use a cdo tool inside Cowork, Claude Desktop w
 cdo launch
 ```
 
-Fast quit-and-reopen. No Ollama auth required. The proxy + 3 MCP LaunchAgents run via launchd so they're already up. If you closed the side Chrome, run `cdo chrome` again to bring it back.
+Fast quit-and-reopen. No Ollama auth required. The proxy + cdo-web-mcp run via launchd so they're already up.
 
 ### What carries over from your default profile
 
@@ -128,7 +121,7 @@ The import is **non-destructive** — files already in `Claude-3p/` are skipped,
 cdo restore
 ```
 
-Removes the Claude-3p profile, unloads all 4 LaunchAgents, reopens Claude in default (Anthropic-cloud) mode. Your normal Chrome and `~/.chrome-cdp` profile are left alone — remove `~/.chrome-cdp` manually if you want.
+Removes the Claude-3p profile, unloads the cdo proxy + cdo-web-mcp LaunchAgents, and (best-effort) cleans up the legacy v0.4 `com.cdo.chrome-mcp` / `com.cdo.mac-mcp` agents if they exist. Reopens Claude in default (Anthropic-cloud) mode.
 
 ## What works
 
@@ -145,44 +138,40 @@ Removes the Claude-3p profile, unloads all 4 LaunchAgents, reopens Claude in def
 | Web search (Cowork) | ✅ | Via cdo-web-mcp + camofox-browser |
 | Page fetch (Cowork) | ✅ | Accessibility snapshot |
 | Page screenshot (Cowork) | ✅ | Base64 data URL |
-| Chrome control (CDP) | ✅ | `cdo chrome` to launch; 6 tools; tabs stay open + reuse on same URL |
-| macOS automation | ✅ | Safe-mode allowlist (10 tools); no file paths, no arbitrary AppleScript |
-| Arbitrary AppleScript / keystroke injection | ❌ | Gated by `CDO_MAC_MCP_DANGER_MODE=1` (not yet exposed) |
+| Chrome control | ✅ | Anthropic's "Control Chrome" extension (auto-imported from default profile) |
+| macOS automation | ✅ | Anthropic's "Control Your Mac" extension (auto-imported from default profile) |
+| Default-profile connector import | ✅ | `cdo install` mirrors `Claude Extensions/` and `claude_desktop_config.json` into 3P |
 | Auto-detect new vision/tool models | ✅ | `families.vision` / `families.tools` config |
 
 ## CLI reference
 
 ```
-cdo install --launch          # one-time bootstrap; needs OLLAMA_API_KEY; auto-imports default-profile connectors
-cdo install --no-import-default   # … same, but skip the connector import
-cdo import-from-default       # backfill connectors from default profile (no full reinstall)
+cdo install --launch                  # one-time bootstrap; needs OLLAMA_API_KEY; auto-imports default-profile connectors
+cdo install --no-import-default       # … same, but skip the connector import
+cdo import-from-default               # backfill connectors from default profile (no full reinstall)
 cdo import-from-default --overwrite   # … and replace any existing 3p copies
-cdo launch                    # fast quit-and-reopen Claude in 3P mode
-cdo restore                   # remove Claude-3p; reopen in default mode
-cdo chrome                    # launch side Chrome with --remote-debugging-port=9222
-cdo serve                     # run the proxy in foreground (LaunchAgent runs this)
-cdo doctor                    # diagnose: Ollama up? all 3 MCPs up? Chrome :9222? bootstrapped?
-cdo models                    # list configured aliases → ollama tags
-cdo logs / -f                 # tail proxy log
-cdo config show               # print effective config
-cdo --version                 # version info
-cdo-web-mcp                   # camofox-backed web tools (LaunchAgent runs this)
-cdo-chrome-mcp                # CDP-backed Chrome tools  (LaunchAgent runs this)
-cdo-mac-mcp                   # osascript-backed macOS tools (LaunchAgent runs this)
+cdo launch                            # fast quit-and-reopen Claude in 3P mode
+cdo restore                           # remove Claude-3p; reopen in default mode
+cdo serve                             # run the proxy in foreground (LaunchAgent runs this)
+cdo doctor                            # diagnose: Ollama up? cdo-web-mcp up? bootstrapped?
+cdo models                            # list configured aliases → ollama tags
+cdo logs / -f                         # tail proxy log
+cdo config show                       # print effective config
+cdo --version                         # version info
+cdo-web-mcp                           # camofox-backed web tools (LaunchAgent runs this)
 ```
 
 ## Available tools
 
-The three MCP servers expose **20+ tools** to Claude Desktop:
-
-**`cdo-web-mcp`** (camofox / DuckDuckGo)
+**`cdo-web-mcp`** (camofox / DuckDuckGo) — the only MCP server cdo ships:
 : `web_search`, `fetch_page`, `screenshot`
 
-**`cdo-chrome-mcp`** (Chrome via CDP — launch via `cdo chrome`)
-: `chrome_navigate`, `chrome_screenshot`, `chrome_evaluate`, `chrome_list_tabs`, `chrome_open_tab`, `chrome_close_tab`. Tabs stay open after each call. Calls against the same URL reuse the existing tab instead of opening duplicates.
+For Chrome and macOS control, install Anthropic's official extensions in your *default* Claude profile (Settings → Extensions). They get copied into the 3P profile by `cdo install`:
 
-**`cdo-mac-mcp`** (osascript / pbcopy / open / say / pmset / system_profiler — safe-mode allowlist)
-: `mac_clipboard_read`, `mac_clipboard_write`, `mac_notification`, `mac_open_app`, `mac_open_url` (http(s) only, no loopback / link-local), `mac_list_running_apps`, `mac_get_frontmost_app`, `mac_say`, `mac_battery_status`, `mac_screen_info`
+- **Control Chrome** (Anthropic) — drives your real Chrome (DOM, screenshots, JS evaluation, tab management)
+- **Control Your Mac** (Anthropic) — clipboard, notifications, open apps/URLs, frontmost app, etc.
+
+Any other Claude Extensions you've installed (Filesystem, Figma, iMessage, …) and any local stdio MCP servers in `claude_desktop_config.json` come along too.
 
 ## Configuration
 
@@ -219,14 +208,16 @@ Built-in vision/tool family lists are always honored; your config only *adds* to
 
 ## How it works (architecture quick-tour)
 
-1. **Claude Desktop runs in 3P mode** pointed at `~/Library/Application Support/Claude-3p/`. Its enterprise config (`configLibrary/<UUID>.json`) sets `inferenceProvider: "gateway"` + `inferenceGatewayBaseUrl: http://127.0.0.1:4000` and registers our 3 MCP servers in `managedMcpServers`.
+1. **Claude Desktop runs in 3P mode** pointed at `~/Library/Application Support/Claude-3p/`. Its enterprise config (`configLibrary/<UUID>.json`) sets `inferenceProvider: "gateway"` + `inferenceGatewayBaseUrl: http://127.0.0.1:4000` and registers `cdo-web` in `managedMcpServers`.
 
-2. **The cdo proxy** (`:4000`) translates Anthropic Messages API ↔ Ollama `/api/chat`. It also injects a small "deployment note" system message that tells the model the Anthropic Cloud `tabs_context_mcp` / "Claude in Chrome" tools are NOT installed and to use the local MCP tools instead. Without this nudge, local models trained on Anthropic-style prompts reach for the Cloud-only tools first and waste 1-2 turns hitting "extension isn't connected" errors.
+2. **The cdo proxy** (`:4000`) translates Anthropic Messages API ↔ Ollama `/api/chat`. It also injects a small "deployment note" system message that tells the model the Anthropic Cloud `tabs_context_mcp` / "Claude in Chrome" tools are NOT installed and to use whichever extension tools its tools list actually contains. Without this nudge, local models trained on Anthropic-style prompts reach for the Cloud-only tools first and waste 1-2 turns hitting "extension isn't connected" errors.
 
-3. **Three MCP SSE servers** run as LaunchAgents:
+3. **One MCP SSE server** runs as a LaunchAgent:
     - `cdo-web-mcp` (`:9378`) — `web_search`, `fetch_page`, `screenshot` via [camofox-browser](https://github.com/jo-inc/camofox-browser)
-    - `cdo-chrome-mcp` (`:9379`) — `chrome_navigate` & friends via Chrome DevTools Protocol on `:9222` (your real Chrome, started by `cdo chrome`)
-    - `cdo-mac-mcp` (`:9380`) — clipboard, notifications, app launch, etc. via osascript / pbcopy / open. Safe-mode allowlist; arbitrary AppleScript is gated behind a future `CDO_MAC_MCP_DANGER_MODE=1` flag.
+
+4. **Claude Extensions** (`.dxt` bundles) imported from your default profile run as in-process Node subprocesses spawned by Claude Desktop itself. The most relevant ones for 3P mode:
+    - **Control Chrome** (Anthropic) — drives your real Chrome
+    - **Control Your Mac** (Anthropic) — clipboard, notifications, app launch, etc.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full request flow + process model and [docs/INTERNALS.md](docs/INTERNALS.md) for the Claude Desktop schema discoveries from reverse-engineering `app.asar`.
 
@@ -234,15 +225,15 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full request flow + process
 
 If something doesn't work, the right starting point is `cdo doctor` — see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for the field guide. Most common issues:
 
-- **Cowork shows "Claude in Chrome isn't connected"** before falling back to cdo-chrome — the Tier-B prompt injection should prevent this in v0.4.0+. If you still see it on first install, run `cdo launch` to restart Claude with fresh MCP sessions.
-- **`chrome_navigate` returns empty** — Chrome isn't running with `--remote-debugging-port=9222`. Run `cdo chrome` and verify with `curl localhost:9222/json/version`.
+- **Cowork shows "Claude in Chrome isn't connected"** — the Tier-B prompt injection should redirect the model to whatever Chrome-Control tools are in its tools list. If you don't have the "Control Chrome" extension installed, install it in your default Claude profile (Settings → Extensions) and run `cdo import-from-default` to mirror it into 3P.
+- **Chrome / Mac control tools don't appear in Claude** — the official extensions weren't imported. Confirm they're installed in your default profile, then run `cdo import-from-default` (and restart Claude with `cdo launch`).
 - **Permission prompts in Claude Desktop for every tool call** — click **Always allow** in the dialog. The prompts are Claude Desktop's safety UI; they only fire once per tool per session unless you reset.
 
 ## Limitations
 
-- **macOS only** for the installer. The proxy and MCP servers are platform-portable (Python + FastAPI + httpx + Pillow + pypdfium2 + websockets) — only the Claude.app lifecycle bits and `cdo chrome` are macOS-specific.
+- **macOS only** for the installer. The proxy and `cdo-web-mcp` are platform-portable (Python + FastAPI + httpx + Pillow + pypdfium2) — only the Claude.app lifecycle bits in `cdo install` are macOS-specific.
 - **`web_search_20250305` and other Anthropic server-side tools** (bash, text_editor, computer_use) — silently dropped at the proxy. Cowork instead uses cdo-web-mcp for web access; the others have no local equivalent.
-- **Cowork "Used Claude in Chrome"** — Cowork's Chrome connector is an Anthropic Cloud feature and won't work in 3P mode. Use cdo-chrome (real Chrome via CDP) or cdo-web-mcp (camofox) instead. The Tier-B injection (v0.4+) helps the model pick local tools first.
+- **Cowork "Used Claude in Chrome"** — Cowork's bundled Chrome connector is an Anthropic Cloud feature and won't work in 3P mode. Install the official "Control Chrome" extension instead (it works in 3P after `cdo install` imports it). The Tier-B injection helps the model pick the right tool from its list.
 - **Cloud Connectors don't transfer** — the OAuth-style sidebar Connectors (Gmail, Drive, Notion, Linear, etc.) are Anthropic-backend-managed and have no local equivalent in 3P mode. `cdo install` imports your local-only connectors (Claude Extensions + `claude_desktop_config.json` MCP servers); for cloud-style integrations you'll need a corresponding MCP server registered in `claude_desktop_config.json` or via `managedMcpServers`. See [What carries over from your default profile](#what-carries-over-from-your-default-profile).
 - **Model picker requires properly-shaped models** — your aliases must use names Claude Desktop recognizes (`claude-opus-4-7`, `claude-sonnet-4-6`, `claude-haiku-4-5`, etc.) or Claude rejects them as "not usable" and falls back to Cloud.
 
